@@ -91,6 +91,39 @@ services:
     mem_limit: 256m
     restart: unless-stopped
 
+  # ---------- Traitement : Spark Structured Streaming ----------
+  spark-processor:
+    image: apache/spark:3.5.5
+    container_name: mon-spark-processor
+    user: root
+    depends_on:
+      kafka:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    environment:
+      KAFKA_BOOTSTRAP: mon-kafka:29092
+      POSTGRES_URL: jdbc:postgresql://mon-postgres:5432/${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    command: >
+      /opt/spark/bin/spark-submit --master local[2] --driver-memory 768m
+      --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.5,org.postgresql:postgresql:42.7.4
+      --conf spark.jars.ivy=/opt/ivy
+      --conf spark.sql.session.timeZone=UTC
+      --conf spark.sql.shuffle.partitions=4
+      /opt/app/streaming_job.py
+    ports:
+      - "4041:4040"
+    volumes:
+      - ./processing:/opt/app:ro
+      - spark-checkpoint:/opt/checkpoint
+      - ivy-cache:/opt/ivy
+    mem_limit: 1536m
+    restart: unless-stopped
+
 volumes:
   pgdata:
   grafana-data:
+  spark-checkpoint:
+  ivy-cache:
