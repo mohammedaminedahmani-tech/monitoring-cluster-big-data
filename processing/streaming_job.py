@@ -1,16 +1,26 @@
 """Job Spark Structured Streaming du projet de monitoring.
 
-Phase 4.1 : lit le topic Kafka `metrics`, décode les messages JSON et les enregistre dans PostgreSQL :
-  - messages "systeme" -> table mesures_systeme (une ligne par conteneur et par mesure)
-  - messages "service" -> table metriques_services (une ligne par métrique : format long)
+Deux requêtes streaming lisent le topic Kafka `metrics` :
+
+1. INGESTION + ÉTAT (toutes les 10 s)
+   - messages "systeme" -> table mesures_systeme
+   - messages "service" -> table metriques_services (format long)
+   - règles d'état : service injoignable, DataNode/NodeManager/worker manquant, conteneur absent...
+
+2. FENÊTRES (toutes les 30 s)
+   - moyennes et maximums par conteneur sur des fenêtres glissantes d'1 min -> table metriques_systeme
+   - règles de surcharge durable : CPU ou mémoire moyens trop élevés
 """
 import logging
 import os
+from datetime import timedelta
 
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.types import (DoubleType, IntegerType, MapType, StringType,
                                StructField, StructType)
+
+from regles import ConfigRegles, evaluer_fenetre, evaluer_presence, evaluer_services
 
 # ---------- Configuration (variables d'environnement) ----------
 KAFKA = os.getenv("KAFKA_BOOTSTRAP", "mon-kafka:29092")
@@ -21,17 +31,21 @@ PG_PROPS = {
     "password": os.getenv("POSTGRES_PASSWORD", ""),
     "driver": "org.postgresql.Driver",
 }
-CHECKPOINT = os.getenv("CHECKPOINT_DIR", "/opt/checkpoint/ingestion")
-INTERVALLE = os.getenv("TRIGGER_INTERVALLE", "10 seconds")
+CHECKPOINT = os.getenv("CHECKPOINT_DIR", "/opt/checkpoint")
+FENETRE = os.getenv("FENETRE_DUREE", "1 minute")
+GLISSEMENT = os.getenv("FENETRE_GLISSEMENT", "30 seconds")
+RETARD_MAX = os.getenv("WATERMARK", "30 seconds")
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)-7s | %(message)s")
 log = logging.getLogger("streaming")
+
+CFG = ConfigRegles.depuis_env()
+gestionnaire = None   # créé dans main() (connexion PostgreSQL + Kafka)
 
 # ---------- Schéma des messages JSON envoyés par le collecteur ----------
 SCHEMA = StructType([
     StructField("type", StringType()),            # "systeme" ou "service"
     StructField("horodatage", StringType()),
-    # champs des messages "systeme"
     StructField("conteneur", StringType()),
     StructField("groupe", StringType()),
     StructField("cpu_pct", DoubleType()),
@@ -43,7 +57,6 @@ SCHEMA = StructType([
     StructField("disque_lu_mo", DoubleType()),
     StructField("disque_ecrit_mo", DoubleType()),
     StructField("processus", IntegerType()),
-    # champs des messages "service"
     StructField("service", StringType()),
     StructField("metriques", MapType(StringType(), DoubleType())),
 ])
@@ -56,24 +69,83 @@ def ecrire(df, table):
     df.write.jdbc(PG_URL, table, mode="append", properties=PG_PROPS)
 
 
+# ============================================================
+# Requête 1 : ingestion + règles d'état
+# ============================================================
+def regles_etat(systeme, services):
+    """Évalue les règles d'état sur les données les plus récentes du micro-batch."""
+    conditions, evaluees = [], set()
+
+    # dernières métriques connues de chaque service
+    derniers = {r["service"]: dict(r["m"] or {}) for r in
+                services.groupBy("service").agg(F.max_by("metriques", "horodatage").alias("m")).collect()}
+    if derniers:
+        c, e = evaluer_services(derniers, CFG)
+        conditions += c
+        evaluees |= e
+
+    # conteneurs vus pendant les 2 derniers cycles de collecte
+    derniere = systeme.agg(F.max("horodatage")).first()[0]
+    if derniere is not None:
+        vus = {r["conteneur"] for r in
+               systeme.filter(F.col("horodatage") >= F.lit(derniere - timedelta(seconds=8)))
+                      .select("conteneur").distinct().collect()}
+        c, e = evaluer_presence(vus, CFG)
+        conditions += c
+        evaluees |= e
+
+    if evaluees:
+        ouvertes, resolues = gestionnaire.synchroniser(conditions, evaluees, derniere)
+        if ouvertes or resolues:
+            log.info("Règles d'état : %d alerte(s) ouverte(s), %d résolue(s)", ouvertes, resolues)
+
+
 def traiter_lot(lot, numero):
-    """Appelée pour chaque micro-batch : sépare les deux types de messages et les écrit en base."""
     if lot.isEmpty():
         return
     lot.persist()
-
     systeme = lot.filter(F.col("type") == "systeme").select(*COLONNES_SYSTEME)
-    services = (lot.filter(F.col("type") == "service")
-                   .select("horodatage", "service", F.explode("metriques").alias("metrique", "valeur")))
+    services = lot.filter(F.col("type") == "service").select("horodatage", "service", "metriques")
 
     ecrire(systeme, "mesures_systeme")
-    ecrire(services, "metriques_services")
-    log.info("Micro-batch %d : %d mesures système, %d métriques services écrites",
-             numero, systeme.count(), services.count())
+    ecrire(services.select("horodatage", "service", F.explode("metriques").alias("metrique", "valeur")),
+           "metriques_services")
+    log.info("Micro-batch %d : %d mesures système, %d messages services", numero, systeme.count(), services.count())
+
+    regles_etat(systeme, services)
     lot.unpersist()
 
 
+# ============================================================
+# Requête 2 : fenêtres glissantes + règles de surcharge
+# ============================================================
+def traiter_fenetres(lot, numero):
+    if lot.isEmpty():
+        return
+    ecrire(lot, "metriques_systeme")
+    lignes = lot.orderBy("fenetre_fin").collect()
+    log.info("Fenêtres %d : %d fenêtre(s) agrégée(s) écrite(s)", numero, len(lignes))
+
+    # on ne garde que la fenêtre la plus récente de chaque conteneur pour juger son état actuel
+    plus_recente = {}
+    for r in lignes:
+        plus_recente[r["conteneur"]] = r
+    conditions, evaluees = [], set()
+    for conteneur, r in plus_recente.items():
+        c, e = evaluer_fenetre(conteneur, r["cpu_moy"], r["mem_pct_moy"], CFG)
+        conditions += c
+        evaluees |= e
+    ouvertes, resolues = gestionnaire.synchroniser(conditions, evaluees,
+                                                   max(r["fenetre_fin"] for r in lignes))
+    if ouvertes or resolues:
+        log.info("Règles de surcharge : %d alerte(s) ouverte(s), %d résolue(s)", ouvertes, resolues)
+
+
 def main():
+    global gestionnaire
+    from alertes import GestionnaireAlertes   # import ici : psycopg2 n'est utile que sur le driver
+    gestionnaire = GestionnaireAlertes()
+
     spark = SparkSession.builder.appName("Monitoring-Streaming").getOrCreate()
     spark.sparkContext.setLogLevel("WARN")
 
@@ -81,19 +153,42 @@ def main():
                 .option("kafka.bootstrap.servers", KAFKA)
                 .option("subscribe", TOPIC)
                 .option("startingOffsets", "earliest")
-                .option("maxOffsetsPerTrigger", 5000)          # limite la taille d'un micro-batch
+                .option("maxOffsetsPerTrigger", 5000)
                 .load()
                 .select(F.from_json(F.col("value").cast("string"), SCHEMA).alias("m"))
                 .select("m.*")
                 .withColumn("horodatage", F.col("horodatage").cast("timestamp")))
 
-    requete = (messages.writeStream
-               .foreachBatch(traiter_lot)
-               .option("checkpointLocation", CHECKPOINT)
-               .trigger(processingTime=INTERVALLE)
-               .start())
-    log.info("Streaming démarré : topic=%s, Kafka=%s, PostgreSQL=%s", TOPIC, KAFKA, PG_URL)
-    requete.awaitTermination()
+    # Requête 1
+    (messages.writeStream
+     .queryName("ingestion")
+     .foreachBatch(traiter_lot)
+     .option("checkpointLocation", f"{CHECKPOINT}/ingestion")
+     .trigger(processingTime="10 seconds")
+     .start())
+
+    # Requête 2 : le watermark indique jusqu'à quel retard on attend des mesures avant de clore une fenêtre
+    fenetres = (messages.filter(F.col("type") == "systeme")
+                .withWatermark("horodatage", RETARD_MAX)
+                .groupBy(F.window("horodatage", FENETRE, GLISSEMENT), "conteneur")
+                .agg(F.round(F.avg("cpu_pct"), 2).alias("cpu_moy"),
+                     F.round(F.max("cpu_pct"), 2).alias("cpu_max"),
+                     F.round(F.avg("mem_pct"), 2).alias("mem_pct_moy"),
+                     F.round(F.max("mem_pct"), 2).alias("mem_pct_max"),
+                     F.round(F.avg("mem_mo"), 2).alias("mem_mo_moy"),
+                     F.count("*").cast("int").alias("nb_mesures"))
+                .select(F.col("window.start").alias("fenetre_debut"), F.col("window.end").alias("fenetre_fin"),
+                        "conteneur", "cpu_moy", "cpu_max", "mem_pct_moy", "mem_pct_max", "mem_mo_moy", "nb_mesures"))
+    (fenetres.writeStream
+     .queryName("fenetres")
+     .outputMode("append")
+     .foreachBatch(traiter_fenetres)
+     .option("checkpointLocation", f"{CHECKPOINT}/fenetres")
+     .trigger(processingTime="30 seconds")
+     .start())
+
+    log.info("Streaming démarré : topic=%s, Kafka=%s, conteneurs attendus=%s", TOPIC, KAFKA, CFG.conteneurs_attendus)
+    spark.streams.awaitAnyTermination()
 
 
 if __name__ == "__main__":

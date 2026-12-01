@@ -93,7 +93,8 @@ services:
 
   # ---------- Traitement : Spark Structured Streaming ----------
   spark-processor:
-    image: apache/spark:3.5.5
+    build: ./processing
+    image: monitoring-spark-processor:1.0
     container_name: mon-spark-processor
     user: root
     depends_on:
@@ -104,8 +105,13 @@ services:
     environment:
       KAFKA_BOOTSTRAP: mon-kafka:29092
       POSTGRES_URL: jdbc:postgresql://mon-postgres:5432/${POSTGRES_DB}
+      POSTGRES_HOST: mon-postgres
+      POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      SEUIL_CPU: ${SEUIL_CPU:-80}
+      SEUIL_MEMOIRE: ${SEUIL_MEMOIRE:-85}
+      CONTENEURS_ATTENDUS: ${CONTENEURS_ATTENDUS:-namenode,datanode1,datanode2,resourcemanager,nodemanager,spark-master,tp-spark-spark-worker-1}
     command: >
       /opt/spark/bin/spark-submit --master local[2] --driver-memory 768m
       --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.5,org.postgresql:postgresql:42.7.4

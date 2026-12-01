@@ -45,13 +45,16 @@ CREATE TABLE IF NOT EXISTS alertes (
     niveau      TEXT              NOT NULL,   -- INFO, AVERTISSEMENT, CRITIQUE
     source      TEXT              NOT NULL,   -- conteneur ou service concerné
     type        TEXT              NOT NULL,   -- regle ou anomalie
+    code        TEXT,                         -- identifiant de la règle (ex. conteneur_absent)
     message     TEXT              NOT NULL,
     valeur      DOUBLE PRECISION,
     seuil       DOUBLE PRECISION,
-    statut      TEXT              NOT NULL DEFAULT 'OUVERTE'   -- OUVERTE ou RESOLUE
+    statut      TEXT              NOT NULL DEFAULT 'OUVERTE',  -- OUVERTE ou RESOLUE
+    resolue_le  TIMESTAMPTZ
 );
 
 CREATE INDEX IF NOT EXISTS idx_mesures_systeme ON mesures_systeme (conteneur, horodatage DESC);
 CREATE INDEX IF NOT EXISTS idx_metriques_systeme ON metriques_systeme (conteneur, fenetre_debut DESC);
 CREATE INDEX IF NOT EXISTS idx_metriques_services_service ON metriques_services (service, metrique, horodatage);
 CREATE INDEX IF NOT EXISTS idx_alertes_horodatage ON alertes (horodatage DESC);
+CREATE INDEX IF NOT EXISTS idx_alertes_statut ON alertes (statut, source, code);
