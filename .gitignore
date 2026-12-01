@@ -1,0 +1,12 @@
+# Données et sorties générées
+data/
+checkpoint/
+*.parquet
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Secrets (mots de passe, tokens)
+.env
