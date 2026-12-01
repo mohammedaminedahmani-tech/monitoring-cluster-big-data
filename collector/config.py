@@ -1,0 +1,15 @@
+"""Configuration du collecteur, lue depuis les variables d'environnement (valeurs par défaut pour un lancement local)."""
+import os
+
+KAFKA_BOOTSTRAP = os.getenv("KAFKA_BOOTSTRAP", "localhost:9092")
+TOPIC_METRICS = os.getenv("TOPIC_METRICS", "metrics")
+INTERVALLE_SECONDES = float(os.getenv("INTERVALLE_SECONDES", "5"))
+TIMEOUT_HTTP = float(os.getenv("TIMEOUT_HTTP", "3"))
+
+# API des services du cluster surveillé
+HDFS_JMX_URL = os.getenv(
+    "HDFS_JMX_URL",
+    "http://localhost:9870/jmx?qry=Hadoop:service=NameNode,name=FSNamesystemState",
+)
+YARN_METRICS_URL = os.getenv("YARN_METRICS_URL", "http://localhost:8088/ws/v1/cluster/metrics")
+SPARK_MASTER_URL = os.getenv("SPARK_MASTER_URL", "http://localhost:8080/json")
