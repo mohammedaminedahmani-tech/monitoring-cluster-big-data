@@ -1,0 +1,18 @@
+# Source de données provisionnée automatiquement au démarrage de Grafana
+apiVersion: 1
+datasources:
+  - name: PostgreSQL-Monitoring
+    type: grafana-postgresql-datasource
+    uid: monitoring-pg
+    access: proxy
+    url: mon-postgres:5432
+    user: ${POSTGRES_USER}
+    isDefault: true
+    editable: false
+    jsonData:
+      database: ${POSTGRES_DB}
+      sslmode: disable
+      postgresVersion: 1600
+      timescaledb: false
+    secureJsonData:
+      password: ${POSTGRES_PASSWORD}

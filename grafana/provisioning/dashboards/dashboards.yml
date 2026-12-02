@@ -1,0 +1,11 @@
+# Chargement automatique des dashboards JSON du dossier /var/lib/grafana/dashboards
+apiVersion: 1
+providers:
+  - name: monitoring
+    folder: Monitoring Big Data
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 30
+    options:
+      path: /var/lib/grafana/dashboards
