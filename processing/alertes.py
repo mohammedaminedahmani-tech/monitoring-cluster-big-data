@@ -3,6 +3,7 @@
 - Une condition nouvellement vraie       -> alerte OUVERTE (insérée en base + publiée dans Kafka)
 - Une condition qui reste vraie           -> rien (pas de doublon à chaque micro-batch)
 - Une alerte ouverte qui n'est plus vraie -> alerte RÉSOLUE (mise à jour en base + publiée)
+- Une condition avec un délai (delai_s)   -> alerte ouverte seulement si elle reste vraie pendant ce délai
 """
 import json
 import logging
@@ -35,6 +36,7 @@ class GestionnaireAlertes:
             )
         except Exception as erreur:
             log.warning("Publication Kafka des alertes désactivée : %s", erreur)
+        self.en_attente = {}                     # {(source, code): première fois vue} : conditions avec délai
         self.actives = self._charger_actives()   # {(source, code): id} : reprise après redémarrage
         log.info("%d alerte(s) ouverte(s) rechargée(s) depuis la base", len(self.actives))
 
@@ -57,9 +59,22 @@ class GestionnaireAlertes:
     def synchroniser(self, conditions, evaluees, horodatage=None):
         """Compare les conditions actuelles aux alertes ouvertes et met la base à jour."""
         horodatage = horodatage or datetime.now(timezone.utc)
+        instant = _en_utc(horodatage)
         courantes = {c.cle: c for c in conditions}
         with self.verrou:
-            nouvelles = [c for cle, c in courantes.items() if cle not in self.actives]
+            # une condition en attente qui n'est plus vraie est oubliée (le pic était trop court)
+            for cle in [k for k in self.en_attente if k in evaluees and k not in courantes]:
+                del self.en_attente[cle]
+            nouvelles = []
+            for cle, c in courantes.items():
+                if cle in self.actives:
+                    continue
+                if c.delai_s > 0:
+                    premiere = self.en_attente.setdefault(cle, instant)
+                    if (instant - premiere).total_seconds() < c.delai_s:
+                        continue                  # vraie, mais pas encore assez longtemps
+                    del self.en_attente[cle]
+                nouvelles.append(c)
             resolues = [cle for cle in self.actives if cle in evaluees and cle not in courantes]
             if not nouvelles and not resolues:
                 return 0, 0
@@ -84,3 +99,8 @@ class GestionnaireAlertes:
             if self.producteur is not None:
                 self.producteur.flush()
             return len(nouvelles), len(resolues)
+
+
+def _en_utc(instant):
+    """Horodatage comparable : Spark fournit des dates sans fuseau (déjà en UTC)."""
+    return instant if instant.tzinfo else instant.replace(tzinfo=timezone.utc)

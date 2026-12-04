@@ -12,6 +12,17 @@ from typing import Optional
 CRITIQUE = "CRITIQUE"
 AVERTISSEMENT = "AVERTISSEMENT"
 
+# Durée minimale (en secondes) pendant laquelle une condition doit rester vraie avant d'ouvrir une alerte.
+# Évite les fausses alertes sur des pics normaux et courts (ex. : la mémoire YARN est pleine PENDANT un job).
+# Les règles absentes de ce tableau (pannes : conteneur absent, service injoignable...) alertent immédiatement.
+DELAIS_ALERTE = {
+    "yarn_memoire_saturee": 120,     # des jobs restent bloqués faute de mémoire
+    "blocs_sous_repliques": 60,      # état transitoire normal pendant l'écriture d'un fichier
+    "yarn_noeuds_defaillants": 60,
+    "cpu_eleve": 60,                 # surcharge qui dure (ex. : pas un simple redémarrage)
+    "memoire_elevee": 60,
+}
+
 
 def _liste_env(nom, defaut):
     return [x.strip() for x in os.getenv(nom, defaut).split(",") if x.strip()]
@@ -54,6 +65,7 @@ class Condition:
     valeur: Optional[float] = None
     seuil: Optional[float] = None
     type: str = "regle"            # "regle" (seuil fixe) ou "anomalie" (modèle de ML)
+    delai_s: float = 0.0           # durée pendant laquelle la condition doit rester vraie avant d'alerter
 
     @property
     def cle(self):
@@ -108,7 +120,7 @@ def evaluer_services(derniers, cfg):
             evaluees.add((service, code))
             if valeur is not None and alerte_si(valeur):
                 conditions.append(Condition(code, service, niveau, message.format(v=valeur, s=seuil),
-                                            float(valeur), float(seuil)))
+                                            float(valeur), float(seuil), delai_s=DELAIS_ALERTE.get(code, 0)))
     return conditions, evaluees
 
 
@@ -129,9 +141,10 @@ def evaluer_fenetre(conteneur, cpu_moy, mem_pct_moy, cfg):
     evaluees = {(conteneur, "cpu_eleve"), (conteneur, "memoire_elevee")}
     if cpu_moy is not None and cpu_moy > cfg.seuil_cpu:
         conditions.append(Condition("cpu_eleve", conteneur, AVERTISSEMENT,
-                                    f"CPU moyen de {conteneur} à {cpu_moy:.1f} % sur 1 min", cpu_moy, cfg.seuil_cpu))
+                                    f"CPU moyen de {conteneur} à {cpu_moy:.1f} % sur 1 min", cpu_moy, cfg.seuil_cpu,
+                                    delai_s=DELAIS_ALERTE["cpu_eleve"]))
     if mem_pct_moy is not None and mem_pct_moy > cfg.seuil_memoire:
         conditions.append(Condition("memoire_elevee", conteneur, AVERTISSEMENT,
                                     f"Mémoire moyenne de {conteneur} à {mem_pct_moy:.1f} % sur 1 min",
-                                    mem_pct_moy, cfg.seuil_memoire))
+                                    mem_pct_moy, cfg.seuil_memoire, delai_s=DELAIS_ALERTE["memoire_elevee"]))
     return conditions, evaluees

@@ -1,8 +1,10 @@
 """Tests du cycle de vie des alertes (ouverture unique, résolution), avec une base simulée."""
 import pytest
 
+from datetime import datetime, timedelta
+
 import alertes
-from regles import ConfigRegles, evaluer_presence
+from regles import ConfigRegles, Condition, evaluer_presence
 
 CFG = ConfigRegles(conteneurs_attendus=["namenode", "datanode1"])
 
@@ -61,3 +63,24 @@ def test_alerte_resolue_au_retour_a_la_normale(gestionnaire):
     assert gestionnaire.synchroniser(*evaluer_presence({"namenode", "datanode1"}, CFG)) == (0, 1)
     assert gestionnaire.actives == {}
     assert "UPDATE" in gestionnaire.base.requetes
+
+
+def test_delai_avant_alerte(gestionnaire):
+    """Une condition avec délai n'ouvre une alerte que si elle reste vraie assez longtemps."""
+    t0 = datetime(2026, 12, 4, 12, 0, 0)
+    memoire = Condition("yarn_memoire_saturee", "yarn", "AVERTISSEMENT", "mémoire YARN pleine", 95, 90, delai_s=120)
+    evaluees = {memoire.cle}
+    assert gestionnaire.synchroniser([memoire], evaluees, t0) == (0, 0)                         # 1re fois vue
+    assert gestionnaire.synchroniser([memoire], evaluees, t0 + timedelta(seconds=60)) == (0, 0)
+    assert gestionnaire.synchroniser([memoire], evaluees, t0 + timedelta(seconds=130)) == (1, 0)
+
+
+def test_pic_court_ignore(gestionnaire):
+    """Un pic plus court que le délai (ex. : pendant un job Spark) n'ouvre jamais d'alerte."""
+    t0 = datetime(2026, 12, 4, 12, 0, 0)
+    memoire = Condition("yarn_memoire_saturee", "yarn", "AVERTISSEMENT", "mémoire YARN pleine", 95, 90, delai_s=120)
+    evaluees = {memoire.cle}
+    gestionnaire.synchroniser([memoire], evaluees, t0)
+    gestionnaire.synchroniser([], evaluees, t0 + timedelta(seconds=30))                          # le pic est fini
+    assert gestionnaire.synchroniser([memoire], evaluees, t0 + timedelta(seconds=140)) == (0, 0)  # nouveau départ
+    assert "INSERT" not in gestionnaire.base.requetes
