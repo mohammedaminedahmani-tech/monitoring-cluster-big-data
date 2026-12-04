@@ -31,7 +31,7 @@ jobs:
       - name: Preparer le .env
         run: cp .env.example .env
       - name: Valider docker-compose.yml
-        run: docker compose --profile ml config --quiet
+        run: docker compose --profile ml --profile cluster config --quiet
       - name: Construire l'image du processeur Spark
         run: docker build -t monitoring-spark-processor:ci ./processing
       - name: Construire l'image du collecteur

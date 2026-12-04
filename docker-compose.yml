@@ -1,5 +1,16 @@
 name: monitoring
 
+# Configuration commune des conteneurs Hadoop du cluster (profil "cluster")
+x-hadoop: &hadoop
+  image: apache/hadoop:3.4.3
+  profiles: ["cluster"]
+  restart: unless-stopped
+  volumes:
+    - &config-core ./cluster/hadoop/core-site.xml:/opt/hadoop/etc/hadoop/core-site.xml:ro
+    - &config-hdfs ./cluster/hadoop/hdfs-site.xml:/opt/hadoop/etc/hadoop/hdfs-site.xml:ro
+    - &config-yarn ./cluster/hadoop/yarn-site.xml:/opt/hadoop/etc/hadoop/yarn-site.xml:ro
+    - &config-mapred ./cluster/hadoop/mapred-site.xml:/opt/hadoop/etc/hadoop/mapred-site.xml:ro
+
 services:
   # ---------- Transport : Kafka + ZooKeeper ----------
   zookeeper:
@@ -190,8 +201,104 @@ services:
     mem_limit: 1536m
     restart: "no"
 
+  # ======================================================================
+  # Cluster Big Data surveillé (profil "cluster")
+  # Identique aux clusters des TP Hadoop et Spark (mêmes images, mêmes noms).
+  # Ne démarre qu'avec : docker compose --profile cluster up -d
+  # (en local, on peut garder les clusters des TP et ne pas activer ce profil)
+  # ======================================================================
+  namenode:
+    <<: *hadoop
+    container_name: namenode
+    hostname: namenode
+    command: ["hdfs", "namenode"]
+    ports:
+      - "9870:9870"
+      - "9000:9000"
+    environment:
+      ENSURE_NAMENODE_DIR: "/tmp/hadoop-hadoop/dfs/name"   # formate HDFS au premier démarrage
+    volumes:
+      - *config-core
+      - *config-hdfs
+      - *config-yarn
+      - *config-mapred
+      - hdfs-namenode:/tmp
+
+  datanode1:
+    <<: *hadoop
+    container_name: datanode1
+    hostname: datanode1
+    command: ["hdfs", "datanode"]
+    depends_on: [namenode]
+    volumes:
+      - *config-core
+      - *config-hdfs
+      - *config-yarn
+      - *config-mapred
+      - hdfs-datanode1:/tmp
+
+  datanode2:
+    <<: *hadoop
+    container_name: datanode2
+    hostname: datanode2
+    command: ["hdfs", "datanode"]
+    depends_on: [namenode]
+    volumes:
+      - *config-core
+      - *config-hdfs
+      - *config-yarn
+      - *config-mapred
+      - hdfs-datanode2:/tmp
+
+  resourcemanager:
+    <<: *hadoop
+    container_name: resourcemanager
+    hostname: resourcemanager
+    command: ["yarn", "resourcemanager"]
+    ports:
+      - "8088:8088"
+    depends_on: [namenode]
+
+  nodemanager:
+    <<: *hadoop
+    container_name: nodemanager
+    hostname: nodemanager
+    command: ["yarn", "nodemanager"]
+    depends_on: [resourcemanager]
+
+  spark-master:
+    image: apache/spark:3.5.5
+    container_name: spark-master
+    hostname: spark-master
+    profiles: ["cluster"]
+    user: root
+    command: /opt/spark/bin/spark-class org.apache.spark.deploy.master.Master
+    environment:
+      SPARK_MASTER_HOST: spark-master
+      SPARK_MASTER_PORT: 7077
+      SPARK_MASTER_WEBUI_PORT: 8080
+    ports:
+      - "8080:8080"
+      - "7077:7077"
+    restart: unless-stopped
+
+  spark-worker:
+    image: apache/spark:3.5.5
+    container_name: tp-spark-spark-worker-1    # même nom que dans le TP : rien à changer dans le monitoring
+    profiles: ["cluster"]
+    user: root
+    command: /opt/spark/bin/spark-class org.apache.spark.deploy.worker.Worker spark://spark-master:7077
+    environment:
+      SPARK_WORKER_CORES: 2
+      SPARK_WORKER_MEMORY: 1g
+    depends_on: [spark-master]
+    restart: unless-stopped
+
 volumes:
   pgdata:
   grafana-data:
   spark-checkpoint:
   ivy-cache:
+  hdfs-namenode:
+  hdfs-datanode1:
+  hdfs-datanode2:
