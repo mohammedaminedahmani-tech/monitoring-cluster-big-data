@@ -45,6 +45,7 @@ services:
       interval: 10s
       timeout: 10s
       retries: 10
+      start_period: 120s   # au démarrage d'une machine, Kafka peut mettre 1 à 2 min (échecs non comptés)
     mem_limit: 1g
     restart: unless-stopped
 

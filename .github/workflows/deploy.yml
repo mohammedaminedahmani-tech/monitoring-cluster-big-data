@@ -16,7 +16,7 @@ jobs:
   deployer:
     name: Déployer sur EC2
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     env:
       AWS_REGION: ${{ vars.AWS_REGION }}
       EC2_NAME: ${{ vars.EC2_NAME }}
@@ -73,7 +73,14 @@ jobs:
           echo "===== Téléchargement des images ====="
           docker compose pull -q
           echo "===== Démarrage / mise à jour des conteneurs ====="
-          docker compose up -d --no-build
+          # juste après le démarrage de la machine, Kafka peut ne pas être encore prêt :
+          # on réessaie jusqu'à 3 fois, en laissant le temps aux conteneurs de démarrer
+          for essai in 1 2 3; do
+            docker compose up -d --no-build && break
+            [ "$essai" = 3 ] && exit 1
+            echo "Des services ne sont pas encore prêts, nouvel essai dans 60 s ($essai/3)..."
+            sleep 60
+          done
           docker image prune -f > /dev/null
           echo "===== Vérification de santé ====="
           for i in $(seq 1 24); do
