@@ -21,7 +21,14 @@ def collecter_systeme():
         log.error("docker stats a échoué : %s", resultat.stderr.strip())
         return []
     mesures = [parser_docker_stats(json.loads(ligne)) for ligne in resultat.stdout.splitlines() if ligne.strip()]
-    return [m for m in mesures if not any(motif in m["conteneur"] for motif in config.CONTENEURS_IGNORES)]
+    return [m for m in mesures if _a_surveiller(m["conteneur"])]
+
+
+def _a_surveiller(nom):
+    """Écarte les conteneurs ignorés et ceux sans nom ("--" : conteneur en cours de création/suppression)."""
+    if nom.strip() in ("", "--"):
+        return False
+    return not any(motif in nom for motif in config.CONTENEURS_IGNORES)
 
 
 def _appeler(url):
