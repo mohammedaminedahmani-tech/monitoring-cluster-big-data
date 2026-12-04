@@ -20,7 +20,8 @@ def collecter_systeme():
     if resultat.returncode != 0:
         log.error("docker stats a échoué : %s", resultat.stderr.strip())
         return []
-    return [parser_docker_stats(json.loads(l)) for l in resultat.stdout.splitlines() if l.strip()]
+    mesures = [parser_docker_stats(json.loads(l)) for l in resultat.stdout.splitlines() if l.strip()]
+    return [m for m in mesures if not any(motif in m["conteneur"] for motif in config.CONTENEURS_IGNORES)]
 
 
 def _appeler(url):

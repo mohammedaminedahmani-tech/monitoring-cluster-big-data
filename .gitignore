@@ -10,3 +10,5 @@ __pycache__/
 
 # Secrets (mots de passe, tokens)
 .env
+# Modèles entraînés (régénérables)
+modeles/

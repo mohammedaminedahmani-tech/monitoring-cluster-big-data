@@ -13,3 +13,7 @@ HDFS_JMX_URL = os.getenv(
 )
 YARN_METRICS_URL = os.getenv("YARN_METRICS_URL", "http://localhost:8088/ws/v1/cluster/metrics")
 SPARK_MASTER_URL = os.getenv("SPARK_MASTER_URL", "http://localhost:8080/json")
+
+# Conteneurs à ne pas surveiller : outils ponctuels (ex. l'entraînement du modèle de ML),
+# qui apparaissent puis disparaissent et fausseraient les alertes. Motifs séparés par des virgules.
+CONTENEURS_IGNORES = [m.strip() for m in os.getenv("CONTENEURS_IGNORES", "ml-trainer").split(",") if m.strip()]

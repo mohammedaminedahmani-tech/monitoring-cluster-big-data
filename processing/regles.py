@@ -53,6 +53,7 @@ class Condition:
     message: str
     valeur: Optional[float] = None
     seuil: Optional[float] = None
+    type: str = "regle"            # "regle" (seuil fixe) ou "anomalie" (modèle de ML)
 
     @property
     def cle(self):

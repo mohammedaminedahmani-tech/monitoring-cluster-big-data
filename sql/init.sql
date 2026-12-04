@@ -27,7 +27,8 @@ CREATE TABLE IF NOT EXISTS metriques_systeme (
     mem_pct_moy    DOUBLE PRECISION,
     mem_pct_max    DOUBLE PRECISION,
     mem_mo_moy     DOUBLE PRECISION,
-    nb_mesures     INTEGER
+    nb_mesures     INTEGER,
+    score_anomalie DOUBLE PRECISION              -- score du modèle de ML (> 1 = anomalie)
 );
 
 -- Métriques des services Big Data (format long : une ligne par métrique)

@@ -118,6 +118,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       SEUIL_CPU: ${SEUIL_CPU:-80}
       SEUIL_MEMOIRE: ${SEUIL_MEMOIRE:-85}
+      DOSSIER_MODELES: /opt/modeles
       CONTENEURS_ATTENDUS: ${CONTENEURS_ATTENDUS:-namenode,datanode1,datanode2,resourcemanager,nodemanager,spark-master,tp-spark-spark-worker-1}
     command: >
       /opt/spark/bin/spark-submit --master local[2] --driver-memory 768m
@@ -130,10 +131,41 @@ services:
       - "4041:4040"
     volumes:
       - ./processing:/opt/app:ro
+      - ./ml:/opt/ml:ro
+      - ./modeles:/opt/modeles
       - spark-checkpoint:/opt/checkpoint
       - ivy-cache:/opt/ivy
     mem_limit: 1536m
     restart: unless-stopped
+
+  # ---------- Entraînement du modèle d'anomalies (tâche ponctuelle) ----------
+  # Ne démarre PAS avec "docker compose up" (profil "ml").
+  # Lancement : docker compose --profile ml run --rm ml-trainer
+  ml-trainer:
+    image: monitoring-spark-processor:1.0
+    container_name: mon-ml-trainer
+    profiles: ["ml"]
+    user: root
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      POSTGRES_URL: jdbc:postgresql://mon-postgres:5432/${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      DOSSIER_MODELES: /opt/modeles
+    command: >
+      /opt/spark/bin/spark-submit --master local[2] --driver-memory 768m
+      --packages org.postgresql:postgresql:42.7.4
+      --conf spark.jars.ivy=/opt/ivy
+      --conf spark.sql.shuffle.partitions=8
+      /opt/ml/entrainement.py
+    volumes:
+      - ./ml:/opt/ml:ro
+      - ./modeles:/opt/modeles
+      - ivy-cache:/opt/ivy
+    mem_limit: 1536m
+    restart: "no"
 
 volumes:
   pgdata:

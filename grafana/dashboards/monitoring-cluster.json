@@ -9,7 +9,7 @@
   ],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "editable": false,
   "refresh": "10s",
   "time": {
@@ -603,7 +603,7 @@
           "editorMode": "code",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "SELECT horodatage AS \"Depuis\", niveau, source, message FROM alertes WHERE statut='OUVERTE' ORDER BY horodatage DESC"
+          "rawSql": "SELECT horodatage AS \"Depuis\", niveau, type, source, message FROM alertes WHERE statut='OUVERTE' ORDER BY horodatage DESC"
         }
       ],
       "options": {
@@ -644,6 +644,40 @@
                       },
                       "AVERTISSEMENT": {
                         "color": "orange",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "type"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "anomalie": {
+                        "text": "🤖 anomalie (ML)",
+                        "color": "purple",
+                        "index": 0
+                      },
+                      "regle": {
+                        "text": "📏 règle",
+                        "color": "text",
                         "index": 1
                       }
                     }
@@ -1212,6 +1246,155 @@
     },
     {
       "type": "row",
+      "title": "Détection d'anomalies (machine learning)",
+      "id": 21,
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 37
+      },
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "title": "Score d'anomalie par conteneur (> 1 = comportement inhabituel)",
+      "id": 22,
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "monitoring-pg"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 18,
+        "x": 0,
+        "y": 38
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "monitoring-pg"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "SELECT fenetre_fin AS time, conteneur AS metric, score_anomalie AS value FROM metriques_systeme WHERE $__timeFilter(fenetre_fin) AND score_anomalie IS NOT NULL AND conteneur IN ($conteneur) ORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": true,
+            "scaleDistribution": {
+              "type": "symlog",
+              "log": 10
+            },
+            "thresholdsStyle": {
+              "mode": "line+area"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "transparent",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Anomalies ML ouvertes",
+      "id": 23,
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "monitoring-pg"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 6,
+        "x": 18,
+        "y": 38
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "monitoring-pg"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT count(*) FROM alertes WHERE statut='OUVERTE' AND type='anomalie'"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "0",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "purple",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "type": "row",
       "title": "Historique des alertes",
       "id": 19,
       "collapsed": false,
@@ -1219,7 +1402,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 37
+        "y": 47
       },
       "panels": []
     },
@@ -1235,7 +1418,7 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 38
+        "y": 48
       },
       "targets": [
         {
@@ -1247,7 +1430,7 @@
           "editorMode": "code",
           "rawQuery": true,
           "format": "table",
-          "rawSql": "SELECT horodatage AS \"Ouverte le\", niveau, source, code, statut, resolue_le AS \"Résolue le\", round((extract(epoch FROM (coalesce(resolue_le, now()) - horodatage))/60)::numeric, 1) AS \"Durée (min)\", message FROM alertes WHERE $__timeFilter(horodatage) ORDER BY horodatage DESC LIMIT 200"
+          "rawSql": "SELECT horodatage AS \"Ouverte le\", niveau, type, source, code, statut, resolue_le AS \"Résolue le\", round((extract(epoch FROM (coalesce(resolue_le, now()) - horodatage))/60)::numeric, 1) AS \"Durée (min)\", message FROM alertes WHERE $__timeFilter(horodatage) ORDER BY horodatage DESC LIMIT 200"
         }
       ],
       "options": {
@@ -1320,6 +1503,40 @@
                       },
                       "RESOLUE": {
                         "color": "green",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "type"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "anomalie": {
+                        "text": "🤖 anomalie (ML)",
+                        "color": "purple",
+                        "index": 0
+                      },
+                      "regle": {
+                        "text": "📏 règle",
+                        "color": "text",
                         "index": 1
                       }
                     }

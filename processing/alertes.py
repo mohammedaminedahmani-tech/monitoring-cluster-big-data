@@ -67,12 +67,12 @@ class GestionnaireAlertes:
                 for c in nouvelles:
                     cur.execute(
                         """INSERT INTO alertes (horodatage, niveau, source, type, code, message, valeur, seuil, statut)
-                           VALUES (%s, %s, %s, 'regle', %s, %s, %s, %s, 'OUVERTE') RETURNING id""",
-                        (horodatage, c.niveau, c.source, c.code, c.message, c.valeur, c.seuil))
+                           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'OUVERTE') RETURNING id""",
+                        (horodatage, c.niveau, c.source, c.type, c.code, c.message, c.valeur, c.seuil))
                     self.actives[c.cle] = cur.fetchone()[0]
                     log.warning("ALERTE OUVERTE  [%s] %s", c.niveau, c.message)
                     self._publier({"evenement": "OUVERTE", "horodatage": horodatage, "niveau": c.niveau,
-                                   "source": c.source, "code": c.code, "message": c.message,
+                                   "source": c.source, "type": c.type, "code": c.code, "message": c.message,
                                    "valeur": c.valeur, "seuil": c.seuil})
                 for cle in resolues:
                     id_ = self.actives.pop(cle)

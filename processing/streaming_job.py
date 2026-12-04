@@ -18,7 +18,7 @@ from datetime import timedelta
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.types import (DoubleType, IntegerType, MapType, StringType,
-                               StructField, StructType)
+                               StructField, StructType, TimestampType)
 
 from regles import ConfigRegles, evaluer_fenetre, evaluer_presence, evaluer_services
 
@@ -41,6 +41,7 @@ log = logging.getLogger("streaming")
 
 CFG = ConfigRegles.depuis_env()
 gestionnaire = None   # créé dans main() (connexion PostgreSQL + Kafka)
+detection = None      # créé dans main() (modèle de détection d'anomalies)
 
 # ---------- Schéma des messages JSON envoyés par le collecteur ----------
 SCHEMA = StructType([
@@ -119,32 +120,53 @@ def traiter_lot(lot, numero):
 # ============================================================
 # Requête 2 : fenêtres glissantes + règles de surcharge
 # ============================================================
+SCHEMA_FENETRES = StructType([
+    StructField("fenetre_debut", TimestampType()), StructField("fenetre_fin", TimestampType()),
+    StructField("conteneur", StringType()), StructField("cpu_moy", DoubleType()),
+    StructField("cpu_max", DoubleType()), StructField("mem_pct_moy", DoubleType()),
+    StructField("mem_pct_max", DoubleType()), StructField("mem_mo_moy", DoubleType()),
+    StructField("nb_mesures", IntegerType()), StructField("score_anomalie", DoubleType()),
+])
+
+
 def traiter_fenetres(lot, numero):
     if lot.isEmpty():
         return
-    ecrire(lot, "metriques_systeme")
-    lignes = lot.orderBy("fenetre_fin").collect()
-    log.info("Fenêtres %d : %d fenêtre(s) agrégée(s) écrite(s)", numero, len(lignes))
+    detection.recharger_si_besoin()   # prend en compte un modèle réentraîné, sans redémarrage
 
-    # on ne garde que la fenêtre la plus récente de chaque conteneur pour juger son état actuel
+    # score d'anomalie de chaque fenêtre (calcul léger, fait sur le driver)
+    lignes = []
+    for r in lot.orderBy("fenetre_fin").collect():
+        d = r.asDict()
+        d["score_anomalie"], _ = detection.scorer(d["conteneur"], d["cpu_moy"], d["cpu_max"], d["mem_pct_moy"])
+        lignes.append(d)
+    ecrire(lot.sparkSession.createDataFrame(lignes, SCHEMA_FENETRES), "metriques_systeme")
+    log.info("Fenêtres %d : %d fenêtre(s) agrégée(s) et scorée(s)", numero, len(lignes))
+
+    # état actuel = fenêtre la plus récente de chaque conteneur
     plus_recente = {}
-    for r in lignes:
-        plus_recente[r["conteneur"]] = r
+    for d in lignes:
+        plus_recente[d["conteneur"]] = d
     conditions, evaluees = [], set()
-    for conteneur, r in plus_recente.items():
-        c, e = evaluer_fenetre(conteneur, r["cpu_moy"], r["mem_pct_moy"], CFG)
+    for conteneur, d in plus_recente.items():
+        c, e = evaluer_fenetre(conteneur, d["cpu_moy"], d["mem_pct_moy"], CFG)     # seuils fixes
+        conditions += c
+        evaluees |= e
+        c, e, _ = detection.evaluer(conteneur, d["cpu_moy"], d["cpu_max"], d["mem_pct_moy"])  # ML
         conditions += c
         evaluees |= e
     ouvertes, resolues = gestionnaire.synchroniser(conditions, evaluees,
-                                                   max(r["fenetre_fin"] for r in lignes))
+                                                   max(d["fenetre_fin"] for d in lignes))
     if ouvertes or resolues:
-        log.info("Règles de surcharge : %d alerte(s) ouverte(s), %d résolue(s)", ouvertes, resolues)
+        log.info("Règles de surcharge et anomalies : %d alerte(s) ouverte(s), %d résolue(s)", ouvertes, resolues)
 
 
 def main():
-    global gestionnaire
+    global gestionnaire, detection
     from alertes import GestionnaireAlertes   # import ici : psycopg2 n'est utile que sur le driver
+    from detection_ml import DetectionML
     gestionnaire = GestionnaireAlertes()
+    detection = DetectionML()
 
     spark = SparkSession.builder.appName("Monitoring-Streaming").getOrCreate()
     spark.sparkContext.setLogLevel("WARN")
@@ -154,6 +176,7 @@ def main():
                 .option("subscribe", TOPIC)
                 .option("startingOffsets", "earliest")
                 .option("maxOffsetsPerTrigger", 5000)
+                .option("failOnDataLoss", "false")   # si Kafka a supprimé d'anciens messages : reprendre au plus ancien disponible
                 .load()
                 .select(F.from_json(F.col("value").cast("string"), SCHEMA).alias("m"))
                 .select("m.*")
