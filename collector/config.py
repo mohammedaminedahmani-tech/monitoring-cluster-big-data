@@ -1,4 +1,7 @@
-"""Configuration du collecteur, lue depuis les variables d'environnement (valeurs par défaut pour un lancement local)."""
+"""Configuration du collecteur, lue depuis les variables d'environnement.
+
+Les valeurs par défaut conviennent pour un lancement local (depuis Windows).
+"""
 import os
 
 KAFKA_BOOTSTRAP = os.getenv("KAFKA_BOOTSTRAP", "localhost:9092")

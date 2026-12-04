@@ -1,0 +1,7 @@
+# Dépendances pour lancer les tests et le contrôle qualité (localement et dans la CI)
+kafka-python>=2.0.3
+requests>=2.31
+psycopg2-binary==2.9.10
+numpy
+pytest>=8
+flake8>=7

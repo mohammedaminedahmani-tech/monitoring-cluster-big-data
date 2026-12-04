@@ -176,7 +176,7 @@ def main():
                 .option("subscribe", TOPIC)
                 .option("startingOffsets", "earliest")
                 .option("maxOffsetsPerTrigger", 5000)
-                .option("failOnDataLoss", "false")   # si Kafka a supprimé d'anciens messages : reprendre au plus ancien disponible
+                .option("failOnDataLoss", "false")   # Kafka a purgé ? reprendre au plus ancien
                 .load()
                 .select(F.from_json(F.col("value").cast("string"), SCHEMA).alias("m"))
                 .select("m.*")

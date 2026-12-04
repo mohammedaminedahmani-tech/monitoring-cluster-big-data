@@ -60,12 +60,38 @@ class Condition:
         return (self.source, self.code)
 
 
-# Codes des règles évaluées pour chaque service lorsqu'il répond
-CODES_SERVICES = {
-    "hdfs": ["datanodes_morts", "datanodes_manquants", "blocs_sous_repliques", "disque_hdfs_plein"],
-    "yarn": ["yarn_noeuds_perdus", "yarn_noeuds_defaillants", "yarn_noeuds_manquants", "yarn_memoire_saturee"],
-    "spark": ["spark_master_mort", "spark_workers_manquants"],
-}
+def _regles_du_service(service, m, cfg):
+    """Liste des règles d'un service : (code, niveau, valeur, alerte_si, seuil, modèle de message)."""
+    if service == "hdfs":
+        return [
+            ("datanodes_morts", CRITIQUE, m.get("datanodes_morts"), lambda v: v > 0, 0,
+             "HDFS signale {v:.0f} DataNode(s) mort(s)"),
+            ("datanodes_manquants", CRITIQUE, m.get("datanodes_vivants"), lambda v: v < cfg.datanodes_attendus,
+             cfg.datanodes_attendus, "HDFS : {v:.0f} DataNode(s) vivant(s) sur {s:.0f} attendus"),
+            ("blocs_sous_repliques", AVERTISSEMENT, m.get("blocs_sous_repliques"), lambda v: v > 0, 0,
+             "HDFS : {v:.0f} bloc(s) sous-répliqué(s)"),
+            ("disque_hdfs_plein", AVERTISSEMENT, m.get("capacite_utilisee_pct"),
+             lambda v: v > cfg.seuil_disque_hdfs, cfg.seuil_disque_hdfs, "HDFS : espace disque utilisé à {v:.1f} %"),
+        ]
+    if service == "yarn":
+        return [
+            ("yarn_noeuds_perdus", CRITIQUE, m.get("noeuds_perdus"), lambda v: v > 0, 0,
+             "YARN : {v:.0f} NodeManager(s) perdu(s)"),
+            ("yarn_noeuds_defaillants", AVERTISSEMENT, m.get("noeuds_defaillants"), lambda v: v > 0, 0,
+             "YARN : {v:.0f} NodeManager(s) en mauvaise santé"),
+            ("yarn_noeuds_manquants", CRITIQUE, m.get("noeuds_actifs"), lambda v: v < cfg.nodemanagers_attendus,
+             cfg.nodemanagers_attendus, "YARN : {v:.0f} NodeManager(s) actif(s) sur {s:.0f} attendus"),
+            ("yarn_memoire_saturee", AVERTISSEMENT, m.get("memoire_allouee_pct"),
+             lambda v: v > cfg.seuil_memoire_yarn, cfg.seuil_memoire_yarn, "YARN : mémoire allouée à {v:.1f} %"),
+        ]
+    if service == "spark":
+        return [
+            ("spark_master_mort", CRITIQUE, m.get("master_vivant"), lambda v: v == 0, 1,
+             "Spark : le Master n'est plus ALIVE"),
+            ("spark_workers_manquants", CRITIQUE, m.get("workers_vivants"), lambda v: v < cfg.workers_attendus,
+             cfg.workers_attendus, "Spark : {v:.0f} worker(s) vivant(s) sur {s:.0f} attendus"),
+        ]
+    return []
 
 
 def evaluer_services(derniers, cfg):
@@ -78,47 +104,11 @@ def evaluer_services(derniers, cfg):
             conditions.append(Condition("service_injoignable", service, CRITIQUE,
                                         f"Le service {service.upper()} ne répond plus", 0, 1))
             continue
-        evaluees.update((service, code) for code in CODES_SERVICES.get(service, []))
-
-        def si(test, code, niveau, message, valeur, seuil):
-            if valeur is not None and test:
-                conditions.append(Condition(code, service, niveau, message, float(valeur), float(seuil)))
-
-        if service == "hdfs":
-            morts, vivants = m.get("datanodes_morts"), m.get("datanodes_vivants")
-            si(morts is not None and morts > 0, "datanodes_morts", CRITIQUE,
-               f"HDFS signale {morts:.0f} DataNode(s) mort(s)" if morts else "", morts, 0)
-            si(vivants is not None and vivants < cfg.datanodes_attendus, "datanodes_manquants", CRITIQUE,
-               f"HDFS : {vivants:.0f} DataNode(s) vivant(s) sur {cfg.datanodes_attendus} attendus" if vivants is not None else "",
-               vivants, cfg.datanodes_attendus)
-            sous = m.get("blocs_sous_repliques")
-            si(sous is not None and sous > 0, "blocs_sous_repliques", AVERTISSEMENT,
-               f"HDFS : {sous:.0f} bloc(s) sous-répliqué(s)" if sous else "", sous, 0)
-            disque = m.get("capacite_utilisee_pct")
-            si(disque is not None and disque > cfg.seuil_disque_hdfs, "disque_hdfs_plein", AVERTISSEMENT,
-               f"HDFS : espace disque utilisé à {disque:.1f} %" if disque is not None else "", disque, cfg.seuil_disque_hdfs)
-
-        elif service == "yarn":
-            perdus, defaillants = m.get("noeuds_perdus"), m.get("noeuds_defaillants")
-            actifs, memoire = m.get("noeuds_actifs"), m.get("memoire_allouee_pct")
-            si(perdus is not None and perdus > 0, "yarn_noeuds_perdus", CRITIQUE,
-               f"YARN : {perdus:.0f} NodeManager(s) perdu(s)" if perdus else "", perdus, 0)
-            si(defaillants is not None and defaillants > 0, "yarn_noeuds_defaillants", AVERTISSEMENT,
-               f"YARN : {defaillants:.0f} NodeManager(s) en mauvaise santé" if defaillants else "", defaillants, 0)
-            si(actifs is not None and actifs < cfg.nodemanagers_attendus, "yarn_noeuds_manquants", CRITIQUE,
-               f"YARN : {actifs:.0f} NodeManager(s) actif(s) sur {cfg.nodemanagers_attendus} attendus" if actifs is not None else "",
-               actifs, cfg.nodemanagers_attendus)
-            si(memoire is not None and memoire > cfg.seuil_memoire_yarn, "yarn_memoire_saturee", AVERTISSEMENT,
-               f"YARN : mémoire allouée à {memoire:.1f} %" if memoire is not None else "", memoire, cfg.seuil_memoire_yarn)
-
-        elif service == "spark":
-            master, workers = m.get("master_vivant"), m.get("workers_vivants")
-            si(master is not None and master == 0, "spark_master_mort", CRITIQUE,
-               "Spark : le Master n'est plus ALIVE", master, 1)
-            si(workers is not None and workers < cfg.workers_attendus, "spark_workers_manquants", CRITIQUE,
-               f"Spark : {workers:.0f} worker(s) vivant(s) sur {cfg.workers_attendus} attendus" if workers is not None else "",
-               workers, cfg.workers_attendus)
-
+        for code, niveau, valeur, alerte_si, seuil, message in _regles_du_service(service, m, cfg):
+            evaluees.add((service, code))
+            if valeur is not None and alerte_si(valeur):
+                conditions.append(Condition(code, service, niveau, message.format(v=valeur, s=seuil),
+                                            float(valeur), float(seuil)))
     return conditions, evaluees
 
 
