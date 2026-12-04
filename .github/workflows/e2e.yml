@@ -1,0 +1,30 @@
+name: E2E
+
+# Test de bout en bout : plateforme + cluster Hadoop/Spark démarrés sur la VM GitHub,
+# panne simulée d'un DataNode, vérification de l'ouverture puis de la résolution de l'alerte.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:        # bouton "Run workflow" pour le lancer à la main
+
+jobs:
+  bout-en-bout:
+    name: Panne d'un DataNode -> alerte -> résolution
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Lancer le test de bout en bout
+        run: bash scripts/test_e2e.sh
+
+      - name: Etat des conteneurs et journaux (en cas d'échec)
+        if: failure()
+        run: |
+          docker compose --profile cluster ps -a
+          docker logs --tail 40 mon-collector || true
+          docker logs --tail 80 mon-spark-processor || true
+
+      - name: Arrêt et nettoyage
+        if: always()
+        run: docker compose --profile cluster down -v

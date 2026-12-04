@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Test de bout en bout de la plateforme de monitoring.
+#
+# 1. démarre la plateforme ET le cluster Hadoop/Spark (profil "cluster") ;
+# 2. attend que la chaîne collecteur -> Kafka -> Spark -> PostgreSQL fonctionne ;
+# 3. provoque une panne : arrêt du conteneur datanode2 ;
+# 4. vérifie qu'une alerte CRITIQUE "conteneur_absent" s'ouvre ;
+# 5. redémarre datanode2 et vérifie que l'alerte passe à RESOLUE.
+#
+# Utilisé par la CI (.github/workflows/e2e.yml) ; lançable aussi à la main (Linux / Git Bash).
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+[ -f .env ] || cp .env.example .env
+set -a; . ./.env; set +a
+
+sql() {   # exécute une requête dans PostgreSQL et renvoie le résultat brut
+  docker exec mon-postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "$1" 2>/dev/null | tr -d '[:space:]'
+}
+
+attendre() {   # attendre <description> <délai max en s> <requête SQL> <valeur attendue>
+  local description=$1 delai=$2 requete=$3 attendu=$4 debut=$SECONDS valeur=""
+  echo "... $description (max ${delai}s)"
+  while (( SECONDS - debut < delai )); do
+    valeur=$(sql "$requete" || true)
+    if [ "$valeur" = "$attendu" ]; then
+      echo "OK  $description ($((SECONDS - debut))s)"
+      return 0
+    fi
+    sleep 5
+  done
+  echo "ECHEC  $description : obtenu '$valeur', attendu '$attendu'"
+  return 1
+}
+
+echo "===== 1. Démarrage de la plateforme et du cluster ====="
+docker compose --profile cluster up -d --build
+
+echo "===== 2. La chaîne de monitoring fonctionne ====="
+attendre "mesures de datanode2 enregistrées" 600 \
+  "SELECT count(*) > 0 FROM mesures_systeme WHERE conteneur = 'datanode2'" "t"
+attendre "HDFS voit 2 DataNodes vivants" 300 \
+  "SELECT valeur FROM metriques_services WHERE service = 'hdfs' AND metrique = 'datanodes_vivants'
+   ORDER BY horodatage DESC LIMIT 1" "2"
+
+echo "===== 3. Panne : arrêt de datanode2 ====="
+docker stop datanode2
+attendre "alerte CRITIQUE conteneur_absent OUVERTE" 120 \
+  "SELECT count(*) FROM alertes WHERE source = 'datanode2' AND code = 'conteneur_absent'
+   AND niveau = 'CRITIQUE' AND statut = 'OUVERTE'" "1"
+
+echo "===== 4. Réparation : redémarrage de datanode2 ====="
+docker start datanode2
+attendre "alerte passée à RESOLUE" 180 \
+  "SELECT count(*) FROM alertes WHERE source = 'datanode2' AND code = 'conteneur_absent'
+   AND statut = 'OUVERTE'" "0"
+
+echo "===== Chronologie des alertes ====="
+docker exec mon-postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c \
+  "SELECT horodatage, niveau, source, code, statut, resolue_le - horodatage AS duree
+   FROM alertes ORDER BY horodatage"
+
+echo "TEST DE BOUT EN BOUT REUSSI"
