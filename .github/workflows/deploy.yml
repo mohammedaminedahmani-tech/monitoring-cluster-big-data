@@ -81,6 +81,8 @@ jobs:
             echo "Des services ne sont pas encore prêts, nouvel essai dans 60 s ($essai/3)..."
             sleep 60
           done
+          # le code du traitement (processing/, ml/) est monté depuis le dépôt : on recharge le streaming
+          docker compose restart spark-processor
           docker image prune -f > /dev/null
           echo "===== Vérification de santé ====="
           for i in $(seq 1 24); do

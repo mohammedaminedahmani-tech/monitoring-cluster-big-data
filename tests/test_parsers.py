@@ -2,7 +2,7 @@
 import pytest
 
 from collector.parsers import (couple_en_mo, groupe_du_conteneur, parser_docker_stats, parser_hdfs,
-                               parser_spark, parser_yarn, pourcentage, taille_en_mo)
+                               parser_jobs, parser_spark, parser_yarn, pourcentage, taille_en_mo)
 
 
 @pytest.mark.parametrize("texte, attendu", [("12.5%", 12.5), ("0%", 0.0), ("--", 0.0), ("", 0.0)])
@@ -72,3 +72,20 @@ def test_parser_spark():
 def test_parser_spark_aucune_application():
     # YARN renvoie "apps": null quand aucune application ne tourne
     assert parser_spark({"apps": None})["apps_en_cours"] == 0
+
+
+def test_parser_jobs_fenetre_glissante():
+    maintenant = 1_000_000_000
+    reponse = {"apps": {"app": [
+        {"finishedTime": maintenant - 60_000, "finalStatus": "SUCCEEDED", "elapsedTime": 40_000},
+        {"finishedTime": maintenant - 120_000, "finalStatus": "SUCCEEDED", "elapsedTime": 80_000},
+        {"finishedTime": maintenant - 180_000, "finalStatus": "FAILED", "elapsedTime": 5_000},
+        {"finishedTime": maintenant - 3_600_000, "finalStatus": "FAILED", "elapsedTime": 5_000},  # trop ancien
+    ]}}
+    m = parser_jobs(reponse, fenetre_minutes=15, maintenant_ms=maintenant)
+    assert m == {"jobs_reussis": 2, "jobs_en_echec": 1, "duree_moyenne_s": 60.0, "duree_max_s": 80.0}
+
+
+def test_parser_jobs_aucun_job():
+    m = parser_jobs({"apps": None}, maintenant_ms=0)
+    assert m["jobs_reussis"] == 0 and m["duree_max_s"] == 0.0

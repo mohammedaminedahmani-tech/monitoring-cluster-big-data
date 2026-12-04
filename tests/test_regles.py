@@ -57,3 +57,11 @@ def test_fenetre_normale():
     conditions, evaluees = evaluer_fenetre("datanode1", cpu_moy=1.0, mem_pct_moy=3.0, cfg=CFG)
     assert conditions == []
     assert evaluees == {("datanode1", "cpu_eleve"), ("datanode1", "memoire_elevee")}
+
+
+def test_jobs_spark_en_echec_et_lents():
+    jobs = {"disponible": 1, "jobs_reussis": 3, "jobs_en_echec": 1, "duree_max_s": 450.0}
+    conditions, evaluees = evaluer_services({"jobs": jobs}, CFG)
+    assert codes(conditions) == {("jobs", "jobs_en_echec"), ("jobs", "jobs_lents")}
+    sains = {"disponible": 1, "jobs_reussis": 3, "jobs_en_echec": 0, "duree_max_s": 60.0}
+    assert evaluer_services({"jobs": sains}, CFG)[0] == []

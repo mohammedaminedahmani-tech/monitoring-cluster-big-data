@@ -20,6 +20,12 @@ SPARK_APPS_URL = os.getenv(
     "SPARK_APPS_URL",
     "http://localhost:8088/ws/v1/cluster/apps?applicationTypes=SPARK&states=RUNNING,ACCEPTED",
 )
+# Applications Spark terminées (réussies ou en échec) : bilan des jobs sur une fenêtre glissante
+JOBS_SPARK_URL = os.getenv(
+    "JOBS_SPARK_URL",
+    "http://localhost:8088/ws/v1/cluster/apps?applicationTypes=SPARK&states=FINISHED,FAILED,KILLED",
+)
+FENETRE_JOBS_MINUTES = float(os.getenv("FENETRE_JOBS_MINUTES", "15"))
 
 # Conteneurs à ne pas surveiller : outils ponctuels (ex. l'entraînement du modèle de ML),
 # qui apparaissent puis disparaissent et fausseraient les alertes. Motifs séparés par des virgules.

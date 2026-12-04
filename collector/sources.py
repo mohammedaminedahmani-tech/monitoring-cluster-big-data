@@ -6,7 +6,7 @@ import subprocess
 import requests
 
 from collector import config
-from collector.parsers import parser_docker_stats, parser_hdfs, parser_spark, parser_yarn
+from collector.parsers import parser_docker_stats, parser_hdfs, parser_jobs, parser_spark, parser_yarn
 
 log = logging.getLogger(__name__)
 
@@ -57,4 +57,6 @@ def collecter_services():
         collecter_service("hdfs", config.HDFS_JMX_URL, parser_hdfs),
         collecter_service("yarn", config.YARN_METRICS_URL, parser_yarn),
         collecter_service("spark", config.SPARK_APPS_URL, parser_spark),
+        collecter_service("jobs", config.JOBS_SPARK_URL,
+                          lambda r: parser_jobs(r, config.FENETRE_JOBS_MINUTES)),
     ]

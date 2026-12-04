@@ -23,6 +23,7 @@ class ConfigRegles:
     seuil_memoire: float = 85.0         # mémoire moyenne sur 1 min (% de la limite du conteneur)
     seuil_disque_hdfs: float = 90.0     # espace HDFS utilisé (%)
     seuil_memoire_yarn: float = 90.0    # mémoire YARN allouée (%)
+    seuil_duree_job: float = 300.0      # durée maximale normale d'un job Spark (s)
     datanodes_attendus: int = 2
     nodemanagers_attendus: int = 2
     conteneurs_attendus: list = field(default_factory=list)
@@ -34,6 +35,7 @@ class ConfigRegles:
             seuil_memoire=float(os.getenv("SEUIL_MEMOIRE", "85")),
             seuil_disque_hdfs=float(os.getenv("SEUIL_DISQUE_HDFS", "90")),
             seuil_memoire_yarn=float(os.getenv("SEUIL_MEMOIRE_YARN", "90")),
+            seuil_duree_job=float(os.getenv("SEUIL_DUREE_JOB", "300")),
             datanodes_attendus=int(os.getenv("DATANODES_ATTENDUS", "2")),
             nodemanagers_attendus=int(os.getenv("NODEMANAGERS_ATTENDUS", "2")),
             conteneurs_attendus=_liste_env(
@@ -81,6 +83,13 @@ def _regles_du_service(service, m, cfg):
              cfg.nodemanagers_attendus, "YARN : {v:.0f} NodeManager(s) actif(s) sur {s:.0f} attendus"),
             ("yarn_memoire_saturee", AVERTISSEMENT, m.get("memoire_allouee_pct"),
              lambda v: v > cfg.seuil_memoire_yarn, cfg.seuil_memoire_yarn, "YARN : mémoire allouée à {v:.1f} %"),
+        ]
+    if service == "jobs":
+        return [
+            ("jobs_en_echec", AVERTISSEMENT, m.get("jobs_en_echec"), lambda v: v > 0, 0,
+             "Spark : {v:.0f} job(s) en échec sur les 15 dernières minutes"),
+            ("jobs_lents", AVERTISSEMENT, m.get("duree_max_s"), lambda v: v > cfg.seuil_duree_job,
+             cfg.seuil_duree_job, "Spark : un job a duré {v:.0f} s (normal : moins de {s:.0f} s)"),
         ]
     return []
 

@@ -126,6 +126,7 @@ services:
       HDFS_JMX_URL: http://host.docker.internal:9870/jmx?qry=Hadoop:service=NameNode,name=FSNamesystemState
       YARN_METRICS_URL: http://host.docker.internal:8088/ws/v1/cluster/metrics
       SPARK_APPS_URL: http://host.docker.internal:8088/ws/v1/cluster/apps?applicationTypes=SPARK&states=RUNNING,ACCEPTED
+      JOBS_SPARK_URL: http://host.docker.internal:8088/ws/v1/cluster/apps?applicationTypes=SPARK&states=FINISHED,FAILED,KILLED
       CONTENEURS_IGNORES: ml-trainer,kafka-init   # conteneurs éphémères (tâches ponctuelles)
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -285,21 +286,25 @@ services:
     depends_on: [resourcemanager]
     volumes: *volumes-nodemanager
 
-  # Client Spark : soumet les applications Spark à YARN (spark-submit --master yarn).
-  # Au premier démarrage, il remplit le volume "spark-jars" avec les bibliothèques de Spark.
+  # Client Spark : soumet les applications Spark à YARN (mode client).
+  # Il exécute en continu les jobs de cluster/spark/jobs (ingestion + rapport toutes les 5 min).
+  # Au premier démarrage, il remplit aussi le volume "spark-jars" avec les bibliothèques de Spark.
   spark-client:
     image: apache/spark:3.5.5
     container_name: spark-client
     hostname: spark-client
     profiles: ["cluster"]
     user: root
-    command: ["sleep", "infinity"]
+    command: ["bash", "/opt/jobs/lancer_jobs.sh"]
     environment:
       HADOOP_CONF_DIR: /opt/hadoop-conf
       HADOOP_USER_NAME: hadoop
+      INTERVALLE_JOBS: ${INTERVALLE_JOBS:-300}
+      LIGNES_PAR_LOT: ${LIGNES_PAR_LOT:-500000}
     volumes:
       - ./cluster/hadoop:/opt/hadoop-conf:ro
       - ./cluster/spark/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf:ro
+      - ./cluster/spark/jobs:/opt/jobs:ro
       - spark-jars:/opt/spark/jars
     depends_on: [resourcemanager]
     mem_limit: 1g

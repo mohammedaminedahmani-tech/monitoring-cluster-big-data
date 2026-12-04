@@ -2,6 +2,7 @@
 
 Ces fonctions sont "pures" (pas de réseau, pas de Docker) : elles sont donc faciles à tester.
 """
+import time
 
 # Facteurs de conversion vers des mégaoctets (Mo)
 _UNITES = {
@@ -119,4 +120,21 @@ def parser_spark(reponse):
         "conteneurs": sum(a.get("runningContainers", 0) or 0 for a in en_cours),
         "memoire_allouee_mo": sum(a.get("allocatedMB", 0) or 0 for a in en_cours),
         "coeurs_alloues": sum(a.get("allocatedVCores", 0) or 0 for a in en_cours),
+    }
+
+
+def parser_jobs(reponse, fenetre_minutes=15, maintenant_ms=None):
+    """Applications Spark terminées (API /ws/v1/cluster/apps) -> bilan des jobs des N dernières minutes."""
+    if maintenant_ms is None:
+        maintenant_ms = time.time() * 1000
+    debut = maintenant_ms - fenetre_minutes * 60 * 1000
+    apps = ((reponse or {}).get("apps") or {}).get("app") or []
+    recentes = [a for a in apps if (a.get("finishedTime") or 0) >= debut]
+    reussies = [a for a in recentes if a.get("finalStatus") == "SUCCEEDED"]
+    durees = [a.get("elapsedTime", 0) / 1000 for a in reussies]
+    return {
+        "jobs_reussis": len(reussies),
+        "jobs_en_echec": sum(1 for a in recentes if a.get("finalStatus") in ("FAILED", "KILLED")),
+        "duree_moyenne_s": round(sum(durees) / len(durees), 1) if durees else 0.0,
+        "duree_max_s": round(max(durees), 1) if durees else 0.0,
     }

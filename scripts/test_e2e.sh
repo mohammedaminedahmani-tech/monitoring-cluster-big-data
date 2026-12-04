@@ -57,6 +57,10 @@ else
   echo "ECHEC  le calcul Spark sur YARN n'a pas abouti :"; tail -40 /tmp/sparkpi.log; exit 1
 fi
 
+attendre "les jobs Spark réguliers (ingestion + rapport) réussissent" 600 \
+  "SELECT coalesce(max(valeur), 0) >= 1 FROM metriques_services
+   WHERE service = 'jobs' AND metrique = 'jobs_reussis'" "t"
+
 echo "===== 3. Panne : arrêt de datanode2 ====="
 docker stop datanode2
 attendre "alerte CRITIQUE conteneur_absent OUVERTE" 120 \
