@@ -43,10 +43,13 @@ jobs:
           {
             echo "## Instance \`$EC2_NAME\` : **$ETAT**"
             if [ "$ETAT" = "running" ]; then
+              echo "### 👉 Grafana : [http://$IP](http://$IP)"
+              echo "(identifiant \`admin\` ; Grafana met environ 1 minute à répondre après un démarrage)"
+              echo ""
               echo "- Adresse IP : \`$IP\`"
-              echo "- Accès à Grafana (tunnel SSH), puis ouvrir http://localhost:3001 :"
+              echo "- Connexion SSH au serveur :"
               echo '```powershell'
-              echo "ssh -i \"\$env:USERPROFILE\\.ssh\\monitoring-key.pem\" -L 3001:localhost:3000 ubuntu@$IP"
+              echo "ssh -i \"\$env:USERPROFILE\\.ssh\\monitoring-key.pem\" ubuntu@$IP"
               echo '```'
             fi
           } >> "$GITHUB_STEP_SUMMARY"
