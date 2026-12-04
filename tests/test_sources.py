@@ -11,7 +11,7 @@ def _faux_docker_stats(noms):
 
 
 def test_conteneurs_sans_nom_et_ignores_ecartes(monkeypatch):
-    noms = ["namenode", "--", "monitoring-ml-trainer-run-abc", "datanode1"]
+    noms = ["namenode", "--", "monitoring-ml-trainer-run-abc", "mon-kafka-init", "datanode1"]
     monkeypatch.setattr(sources.subprocess, "run", lambda *a, **k: _faux_docker_stats(noms))
     assert [m["conteneur"] for m in sources.collecter_systeme()] == ["namenode", "datanode1"]
 

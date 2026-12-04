@@ -19,4 +19,5 @@ SPARK_MASTER_URL = os.getenv("SPARK_MASTER_URL", "http://localhost:8080/json")
 
 # Conteneurs à ne pas surveiller : outils ponctuels (ex. l'entraînement du modèle de ML),
 # qui apparaissent puis disparaissent et fausseraient les alertes. Motifs séparés par des virgules.
-CONTENEURS_IGNORES = [m.strip() for m in os.getenv("CONTENEURS_IGNORES", "ml-trainer").split(",") if m.strip()]
+_IGNORES = os.getenv("CONTENEURS_IGNORES", "ml-trainer,kafka-init")
+CONTENEURS_IGNORES = [m.strip() for m in _IGNORES.split(",") if m.strip()]

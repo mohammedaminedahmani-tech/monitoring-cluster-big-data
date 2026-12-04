@@ -124,7 +124,7 @@ services:
       HDFS_JMX_URL: http://host.docker.internal:9870/jmx?qry=Hadoop:service=NameNode,name=FSNamesystemState
       YARN_METRICS_URL: http://host.docker.internal:8088/ws/v1/cluster/metrics
       SPARK_MASTER_URL: http://host.docker.internal:8080/json
-      CONTENEURS_IGNORES: ml-trainer
+      CONTENEURS_IGNORES: ml-trainer,kafka-init   # conteneurs éphémères (tâches ponctuelles)
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
