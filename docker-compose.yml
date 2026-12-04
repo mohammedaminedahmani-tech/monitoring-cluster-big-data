@@ -98,6 +98,29 @@ services:
     mem_limit: 256m
     restart: unless-stopped
 
+  # ---------- Collecte : métriques Docker + API Hadoop/YARN/Spark ----------
+  collector:
+    build:
+      context: .
+      dockerfile: collector/Dockerfile
+    image: monitoring-collector:1.0
+    container_name: mon-collector
+    depends_on:
+      kafka:
+        condition: service_healthy
+    environment:
+      KAFKA_BOOTSTRAP: mon-kafka:29092
+      HDFS_JMX_URL: http://host.docker.internal:9870/jmx?qry=Hadoop:service=NameNode,name=FSNamesystemState
+      YARN_METRICS_URL: http://host.docker.internal:8088/ws/v1/cluster/metrics
+      SPARK_MASTER_URL: http://host.docker.internal:8080/json
+      CONTENEURS_IGNORES: ml-trainer
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    mem_limit: 192m
+    restart: unless-stopped
+
   # ---------- Traitement : Spark Structured Streaming ----------
   spark-processor:
     build: ./processing

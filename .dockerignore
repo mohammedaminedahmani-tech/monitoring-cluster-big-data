@@ -1,0 +1,13 @@
+.git
+.github
+.venv
+.env
+data
+modeles
+checkpoint
+docs
+grafana
+sql
+tests
+**/__pycache__
+**/*.pyc
