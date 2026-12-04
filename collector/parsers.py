@@ -110,15 +110,13 @@ def parser_yarn(reponse):
 
 
 def parser_spark(reponse):
-    """Réponse JSON de /json du Spark Master -> métriques Spark."""
-    cores = reponse.get("cores", 0) or 0
-    memoire = reponse.get("memory", 0) or 0
+    """Applications Spark exécutées sur YARN (API /ws/v1/cluster/apps du ResourceManager) -> métriques Spark."""
+    apps = ((reponse or {}).get("apps") or {}).get("app") or []   # "apps" vaut null quand il n'y en a aucune
+    en_cours = [a for a in apps if a.get("state") == "RUNNING"]
     return {
-        "master_vivant": 1 if reponse.get("status") == "ALIVE" else 0,
-        "workers_vivants": reponse.get("aliveworkers", 0),
-        "coeurs_totaux": cores,
-        "coeurs_utilises_pct": round(reponse.get("coresused", 0) / cores * 100, 2) if cores else 0.0,
-        "memoire_totale_mo": memoire,
-        "memoire_utilisee_pct": round(reponse.get("memoryused", 0) / memoire * 100, 2) if memoire else 0.0,
-        "apps_actives": len(reponse.get("activeapps", [])),
+        "apps_en_cours": len(en_cours),
+        "apps_en_attente": sum(1 for a in apps if a.get("state") == "ACCEPTED"),
+        "conteneurs": sum(a.get("runningContainers", 0) or 0 for a in en_cours),
+        "memoire_allouee_mo": sum(a.get("allocatedMB", 0) or 0 for a in en_cours),
+        "coeurs_alloues": sum(a.get("allocatedVCores", 0) or 0 for a in en_cours),
     }

@@ -10,6 +10,7 @@ x-hadoop: &hadoop
     - &config-hdfs ./cluster/hadoop/hdfs-site.xml:/opt/hadoop/etc/hadoop/hdfs-site.xml:ro
     - &config-yarn ./cluster/hadoop/yarn-site.xml:/opt/hadoop/etc/hadoop/yarn-site.xml:ro
     - &config-mapred ./cluster/hadoop/mapred-site.xml:/opt/hadoop/etc/hadoop/mapred-site.xml:ro
+    - &config-capacity ./cluster/hadoop/capacity-scheduler.xml:/opt/hadoop/etc/hadoop/capacity-scheduler.xml:ro
 
 services:
   # ---------- Transport : Kafka + ZooKeeper ----------
@@ -124,7 +125,7 @@ services:
       KAFKA_BOOTSTRAP: mon-kafka:29092
       HDFS_JMX_URL: http://host.docker.internal:9870/jmx?qry=Hadoop:service=NameNode,name=FSNamesystemState
       YARN_METRICS_URL: http://host.docker.internal:8088/ws/v1/cluster/metrics
-      SPARK_MASTER_URL: http://host.docker.internal:8080/json
+      SPARK_APPS_URL: http://host.docker.internal:8088/ws/v1/cluster/apps?applicationTypes=SPARK&states=RUNNING,ACCEPTED
       CONTENEURS_IGNORES: ml-trainer,kafka-init   # conteneurs éphémères (tâches ponctuelles)
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -154,7 +155,7 @@ services:
       SEUIL_CPU: ${SEUIL_CPU:-80}
       SEUIL_MEMOIRE: ${SEUIL_MEMOIRE:-85}
       DOSSIER_MODELES: /opt/modeles
-      CONTENEURS_ATTENDUS: ${CONTENEURS_ATTENDUS:-namenode,datanode1,datanode2,resourcemanager,nodemanager,spark-master,tp-spark-spark-worker-1}
+      CONTENEURS_ATTENDUS: ${CONTENEURS_ATTENDUS:-namenode,datanode1,datanode2,resourcemanager,nodemanager1,nodemanager2}
     command: >
       /opt/spark/bin/spark-submit --master local[2] --driver-memory 768m
       --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.5,org.postgresql:postgresql:42.7.4
@@ -260,39 +261,48 @@ services:
       - "8088:8088"
     depends_on: [namenode]
 
-  nodemanager:
+  # Spark tourne SUR YARN : ce sont les NodeManagers qui exécutent les tâches Spark.
+  # Les bibliothèques de Spark leur sont fournies par le volume "spark-jars" (spark.yarn.jars=local:...).
+  nodemanager1:
     <<: *hadoop
-    container_name: nodemanager
-    hostname: nodemanager
+    container_name: nodemanager1
+    hostname: nodemanager1
     command: ["yarn", "nodemanager"]
     depends_on: [resourcemanager]
+    volumes: &volumes-nodemanager
+      - *config-core
+      - *config-hdfs
+      - *config-yarn
+      - *config-mapred
+      - *config-capacity
+      - spark-jars:/opt/spark/jars:ro
 
-  spark-master:
+  nodemanager2:
+    <<: *hadoop
+    container_name: nodemanager2
+    hostname: nodemanager2
+    command: ["yarn", "nodemanager"]
+    depends_on: [resourcemanager]
+    volumes: *volumes-nodemanager
+
+  # Client Spark : soumet les applications Spark à YARN (spark-submit --master yarn).
+  # Au premier démarrage, il remplit le volume "spark-jars" avec les bibliothèques de Spark.
+  spark-client:
     image: apache/spark:3.5.5
-    container_name: spark-master
-    hostname: spark-master
+    container_name: spark-client
+    hostname: spark-client
     profiles: ["cluster"]
     user: root
-    command: /opt/spark/bin/spark-class org.apache.spark.deploy.master.Master
+    command: ["sleep", "infinity"]
     environment:
-      SPARK_MASTER_HOST: spark-master
-      SPARK_MASTER_PORT: 7077
-      SPARK_MASTER_WEBUI_PORT: 8080
-    ports:
-      - "8080:8080"
-      - "7077:7077"
-    restart: unless-stopped
-
-  spark-worker:
-    image: apache/spark:3.5.5
-    container_name: tp-spark-spark-worker-1    # même nom que dans le TP : rien à changer dans le monitoring
-    profiles: ["cluster"]
-    user: root
-    command: /opt/spark/bin/spark-class org.apache.spark.deploy.worker.Worker spark://spark-master:7077
-    environment:
-      SPARK_WORKER_CORES: 2
-      SPARK_WORKER_MEMORY: 1g
-    depends_on: [spark-master]
+      HADOOP_CONF_DIR: /opt/hadoop-conf
+      HADOOP_USER_NAME: hadoop
+    volumes:
+      - ./cluster/hadoop:/opt/hadoop-conf:ro
+      - ./cluster/spark/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf:ro
+      - spark-jars:/opt/spark/jars
+    depends_on: [resourcemanager]
+    mem_limit: 1g
     restart: unless-stopped
 
 volumes:
@@ -303,3 +313,4 @@ volumes:
   hdfs-namenode:
   hdfs-datanode1:
   hdfs-datanode2:
+  spark-jars:

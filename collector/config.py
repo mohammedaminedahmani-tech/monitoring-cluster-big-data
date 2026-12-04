@@ -15,7 +15,11 @@ HDFS_JMX_URL = os.getenv(
     "http://localhost:9870/jmx?qry=Hadoop:service=NameNode,name=FSNamesystemState",
 )
 YARN_METRICS_URL = os.getenv("YARN_METRICS_URL", "http://localhost:8088/ws/v1/cluster/metrics")
-SPARK_MASTER_URL = os.getenv("SPARK_MASTER_URL", "http://localhost:8080/json")
+# Spark tourne sur YARN : ses applications sont lues dans l'API du ResourceManager
+SPARK_APPS_URL = os.getenv(
+    "SPARK_APPS_URL",
+    "http://localhost:8088/ws/v1/cluster/apps?applicationTypes=SPARK&states=RUNNING,ACCEPTED",
+)
 
 # Conteneurs à ne pas surveiller : outils ponctuels (ex. l'entraînement du modèle de ML),
 # qui apparaissent puis disparaissent et fausseraient les alertes. Motifs séparés par des virgules.

@@ -24,8 +24,7 @@ class ConfigRegles:
     seuil_disque_hdfs: float = 90.0     # espace HDFS utilisé (%)
     seuil_memoire_yarn: float = 90.0    # mémoire YARN allouée (%)
     datanodes_attendus: int = 2
-    nodemanagers_attendus: int = 1
-    workers_attendus: int = 1
+    nodemanagers_attendus: int = 2
     conteneurs_attendus: list = field(default_factory=list)
 
     @classmethod
@@ -36,11 +35,10 @@ class ConfigRegles:
             seuil_disque_hdfs=float(os.getenv("SEUIL_DISQUE_HDFS", "90")),
             seuil_memoire_yarn=float(os.getenv("SEUIL_MEMOIRE_YARN", "90")),
             datanodes_attendus=int(os.getenv("DATANODES_ATTENDUS", "2")),
-            nodemanagers_attendus=int(os.getenv("NODEMANAGERS_ATTENDUS", "1")),
-            workers_attendus=int(os.getenv("WORKERS_ATTENDUS", "1")),
+            nodemanagers_attendus=int(os.getenv("NODEMANAGERS_ATTENDUS", "2")),
             conteneurs_attendus=_liste_env(
                 "CONTENEURS_ATTENDUS",
-                "namenode,datanode1,datanode2,resourcemanager,nodemanager,spark-master,tp-spark-spark-worker-1",
+                "namenode,datanode1,datanode2,resourcemanager,nodemanager1,nodemanager2",
             ),
         )
 
@@ -83,13 +81,6 @@ def _regles_du_service(service, m, cfg):
              cfg.nodemanagers_attendus, "YARN : {v:.0f} NodeManager(s) actif(s) sur {s:.0f} attendus"),
             ("yarn_memoire_saturee", AVERTISSEMENT, m.get("memoire_allouee_pct"),
              lambda v: v > cfg.seuil_memoire_yarn, cfg.seuil_memoire_yarn, "YARN : mémoire allouée à {v:.1f} %"),
-        ]
-    if service == "spark":
-        return [
-            ("spark_master_mort", CRITIQUE, m.get("master_vivant"), lambda v: v == 0, 1,
-             "Spark : le Master n'est plus ALIVE"),
-            ("spark_workers_manquants", CRITIQUE, m.get("workers_vivants"), lambda v: v < cfg.workers_attendus,
-             cfg.workers_attendus, "Spark : {v:.0f} worker(s) vivant(s) sur {s:.0f} attendus"),
         ]
     return []
 

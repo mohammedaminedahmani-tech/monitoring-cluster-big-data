@@ -12,9 +12,9 @@ def test_cluster_sain_aucune_alerte():
     derniers = {
         "hdfs": {"disponible": 1, "datanodes_vivants": 2, "datanodes_morts": 0,
                  "blocs_sous_repliques": 0, "capacite_utilisee_pct": 8},
-        "yarn": {"disponible": 1, "noeuds_actifs": 1, "noeuds_perdus": 0,
+        "yarn": {"disponible": 1, "noeuds_actifs": 2, "noeuds_perdus": 0,
                  "noeuds_defaillants": 0, "memoire_allouee_pct": 0},
-        "spark": {"disponible": 1, "master_vivant": 1, "workers_vivants": 1},
+        "spark": {"disponible": 1, "apps_en_cours": 1, "apps_en_attente": 0},
     }
     conditions, evaluees = evaluer_services(derniers, CFG)
     assert conditions == []
@@ -22,11 +22,18 @@ def test_cluster_sain_aucune_alerte():
 
 
 def test_service_injoignable_masque_les_autres_regles():
-    conditions, evaluees = evaluer_services({"spark": {"disponible": 0}}, CFG)
-    assert codes(conditions) == {("spark", "service_injoignable")}
+    conditions, evaluees = evaluer_services({"yarn": {"disponible": 0}}, CFG)
+    assert codes(conditions) == {("yarn", "service_injoignable")}
     assert conditions[0].niveau == CRITIQUE
-    # les règles internes de Spark ne sont pas évaluées : leurs alertes ne doivent pas être "résolues"
-    assert ("spark", "spark_workers_manquants") not in evaluees
+    # les règles internes de YARN ne sont pas évaluées : leurs alertes ne doivent pas être "résolues"
+    assert ("yarn", "yarn_noeuds_manquants") not in evaluees
+
+
+def test_nodemanager_manquant():
+    yarn = {"disponible": 1, "noeuds_actifs": 1, "noeuds_perdus": 0, "noeuds_defaillants": 0}
+    conditions, _ = evaluer_services({"yarn": yarn}, CFG)
+    assert ("yarn", "yarn_noeuds_manquants") in codes(conditions)
+    assert "1 NodeManager(s) actif(s) sur 2 attendus" in conditions[0].message
 
 
 def test_datanode_manquant():

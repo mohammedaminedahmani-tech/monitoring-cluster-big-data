@@ -76,7 +76,7 @@ jobs:
           # juste après le démarrage de la machine, Kafka peut ne pas être encore prêt :
           # on réessaie jusqu'à 3 fois, en laissant le temps aux conteneurs de démarrer
           for essai in 1 2 3; do
-            docker compose up -d --no-build && break
+            docker compose up -d --no-build --remove-orphans && break
             [ "$essai" = 3 ] && exit 1
             echo "Des services ne sont pas encore prêts, nouvel essai dans 60 s ($essai/3)..."
             sleep 60

@@ -25,7 +25,7 @@ def test_couple_en_mo():
 
 @pytest.mark.parametrize("nom, groupe", [
     ("namenode", "hadoop"), ("datanode1", "hadoop"), ("resourcemanager", "hadoop"),
-    ("spark-master", "spark"), ("tp-spark-spark-worker-1", "spark"),
+    ("nodemanager2", "hadoop"), ("spark-client", "spark"),
     ("mon-kafka", "monitoring"), ("mongodb", "autre"),
 ])
 def test_groupe_du_conteneur(nom, groupe):
@@ -58,9 +58,17 @@ def test_parser_yarn_sans_division_par_zero():
 
 
 def test_parser_spark():
-    m = parser_spark({"status": "ALIVE", "aliveworkers": 1, "cores": 2, "coresused": 1,
-                      "memory": 1024, "memoryused": 512, "activeapps": [{}]})
-    assert m["master_vivant"] == 1
-    assert m["coeurs_utilises_pct"] == 50.0
-    assert m["apps_actives"] == 1
-    assert parser_spark({"status": "STANDBY"})["master_vivant"] == 0
+    reponse = {"apps": {"app": [
+        {"state": "RUNNING", "runningContainers": 3, "allocatedMB": 3072, "allocatedVCores": 3},
+        {"state": "ACCEPTED", "runningContainers": 0, "allocatedMB": 0, "allocatedVCores": 0},
+    ]}}
+    m = parser_spark(reponse)
+    assert m["apps_en_cours"] == 1
+    assert m["apps_en_attente"] == 1
+    assert m["conteneurs"] == 3
+    assert m["memoire_allouee_mo"] == 3072
+
+
+def test_parser_spark_aucune_application():
+    # YARN renvoie "apps": null quand aucune application ne tourne
+    assert parser_spark({"apps": None})["apps_en_cours"] == 0

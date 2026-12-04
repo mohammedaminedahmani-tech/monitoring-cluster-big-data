@@ -56,5 +56,5 @@ def collecter_services():
     return [
         collecter_service("hdfs", config.HDFS_JMX_URL, parser_hdfs),
         collecter_service("yarn", config.YARN_METRICS_URL, parser_yarn),
-        collecter_service("spark", config.SPARK_MASTER_URL, parser_spark),
+        collecter_service("spark", config.SPARK_APPS_URL, parser_spark),
     ]

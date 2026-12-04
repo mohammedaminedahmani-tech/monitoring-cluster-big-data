@@ -2,7 +2,8 @@
 # Test de bout en bout de la plateforme de monitoring.
 #
 # 1. démarre la plateforme ET le cluster Hadoop/Spark (profil "cluster") ;
-# 2. attend que la chaîne collecteur -> Kafka -> Spark -> PostgreSQL fonctionne ;
+# 2. attend que la chaîne collecteur -> Kafka -> Spark -> PostgreSQL fonctionne,
+#    puis exécute un calcul Spark sur YARN (SparkPi) ;
 # 3. provoque une panne : arrêt du conteneur datanode2 ;
 # 4. vérifie qu'une alerte CRITIQUE "conteneur_absent" s'ouvre ;
 # 5. redémarre datanode2 et vérifie que l'alerte passe à RESOLUE.
@@ -42,6 +43,19 @@ attendre "mesures de datanode2 enregistrées" 600 \
 attendre "HDFS voit 2 DataNodes vivants" 300 \
   "SELECT valeur FROM metriques_services WHERE service = 'hdfs' AND metrique = 'datanodes_vivants'
    ORDER BY horodatage DESC LIMIT 1" "2"
+
+attendre "YARN voit 2 NodeManagers actifs" 300 \
+  "SELECT valeur FROM metriques_services WHERE service = 'yarn' AND metrique = 'noeuds_actifs'
+   ORDER BY horodatage DESC LIMIT 1" "2"
+
+echo "===== Calcul Spark exécuté sur YARN (SparkPi) ====="
+if docker exec spark-client sh -c '/opt/spark/bin/spark-submit --class org.apache.spark.examples.SparkPi \
+     /opt/spark/examples/jars/spark-examples_*.jar 20' > /tmp/sparkpi.log 2>&1 \
+   && grep -q "Pi is roughly" /tmp/sparkpi.log; then
+  echo "OK  $(grep "Pi is roughly" /tmp/sparkpi.log)"
+else
+  echo "ECHEC  le calcul Spark sur YARN n'a pas abouti :"; tail -40 /tmp/sparkpi.log; exit 1
+fi
 
 echo "===== 3. Panne : arrêt de datanode2 ====="
 docker stop datanode2
