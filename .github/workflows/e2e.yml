@@ -1,4 +1,4 @@
-name: E2E
+name: E2E et publication
 
 # Test de bout en bout : plateforme + cluster Hadoop/Spark démarrés sur la VM GitHub,
 # panne simulée d'un DataNode, vérification de l'ouverture puis de la résolution de l'alerte.
@@ -28,3 +28,47 @@ jobs:
       - name: Arrêt et nettoyage
         if: always()
         run: docker compose --profile cluster down -v
+
+  # Publication des images sur GitHub Container Registry (GHCR),
+  # UNIQUEMENT si le test de bout en bout a réussi.
+  publication:
+    name: Publication des images (GHCR)
+    needs: bout-en-bout
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      REGISTRE: ghcr.io/${{ github.repository_owner }}
+      SOURCE: ${{ github.server_url }}/${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Connexion à GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Image du processeur Spark
+        uses: docker/build-push-action@v6
+        with:
+          context: ./processing
+          push: true
+          tags: |
+            ${{ env.REGISTRE }}/monitoring-spark-processor:latest
+            ${{ env.REGISTRE }}/monitoring-spark-processor:${{ github.sha }}
+          labels: org.opencontainers.image.source=${{ env.SOURCE }}
+
+      - name: Image du collecteur
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: collector/Dockerfile
+          push: true
+          tags: |
+            ${{ env.REGISTRE }}/monitoring-collector:latest
+            ${{ env.REGISTRE }}/monitoring-collector:${{ github.sha }}
+          labels: org.opencontainers.image.source=${{ env.SOURCE }}
