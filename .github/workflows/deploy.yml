@@ -1,0 +1,96 @@
+name: Déploiement
+
+# Déploie la dernière version sur l'instance EC2 :
+#   git pull -> docker compose pull -> docker compose up -d -> vérification de santé.
+# Appelé automatiquement après "E2E et publication", ou à la main (bouton "Run workflow").
+# Si l'instance est arrêtée, rien n'est fait : le déploiement aura lieu à son prochain démarrage.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+concurrency:
+  group: deploiement-ec2
+  cancel-in-progress: false
+
+jobs:
+  deployer:
+    name: Déployer sur EC2
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      EC2_NAME: ${{ vars.EC2_NAME }}
+    steps:
+      - name: Identifiants AWS (utilisateur github-deploy)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Trouver l'instance
+        id: ec2
+        run: |
+          read -r ID ETAT IP SG <<< "$(aws ec2 describe-instances \
+            --filters "Name=tag:Name,Values=$EC2_NAME" "Name=instance-state-name,Values=pending,running,stopping,stopped" \
+            --query 'Reservations[0].Instances[0].[InstanceId,State.Name,PublicIpAddress,SecurityGroups[0].GroupId]' \
+            --output text)"
+          echo "Instance $ID : état $ETAT, IP $IP"
+          if [ "$ETAT" != "running" ]; then
+            echo "::notice::Instance $ETAT : déploiement ignoré (il aura lieu au prochain démarrage)."
+            echo "actif=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "actif=true" >> "$GITHUB_OUTPUT"
+            { echo "IP=$IP"; echo "SG=$SG"; } >> "$GITHUB_ENV"
+          fi
+
+      - name: Ouvrir le port SSH pour cette VM GitHub uniquement
+        if: steps.ec2.outputs.actif == 'true'
+        run: |
+          RUNNER_IP=$(curl -s https://checkip.amazonaws.com)
+          echo "RUNNER_IP=$RUNNER_IP" >> "$GITHUB_ENV"
+          aws ec2 authorize-security-group-ingress --group-id "$SG" --protocol tcp --port 22 --cidr "$RUNNER_IP/32"
+
+      - name: Déployer et vérifier
+        if: steps.ec2.outputs.actif == 'true'
+        env:
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+          EC2_HOST_KEY: ${{ vars.EC2_HOST_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          echo "$EC2_SSH_KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
+          echo "$IP $EC2_HOST_KEY" > ~/.ssh/known_hosts      # on vérifie l'identité du serveur
+          SSH="ssh -i $HOME/.ssh/deploy -o StrictHostKeyChecking=yes -o ConnectTimeout=10 ubuntu@$IP"
+
+          # le serveur peut venir de démarrer : on attend que SSH réponde (max 2 min)
+          for i in $(seq 1 12); do $SSH true && break; echo "SSH pas encore prêt..."; sleep 10; done
+
+          $SSH 'bash -s' <<'EOF'
+          set -euo pipefail
+          cd ~/monitoring
+          echo "===== Mise à jour du code ====="
+          git pull --ff-only
+          echo "===== Téléchargement des images ====="
+          docker compose pull -q
+          echo "===== Démarrage / mise à jour des conteneurs ====="
+          docker compose up -d --no-build
+          docker image prune -f > /dev/null
+          echo "===== Vérification de santé ====="
+          for i in $(seq 1 24); do
+            if docker logs --since 30s mon-collector 2>&1 | grep -q "hdfs=OK | yarn=OK | spark=OK"; then
+              docker compose ps --format "table {{.Name}}\t{{.Status}}"
+              echo "DEPLOIEMENT REUSSI"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "Le collecteur ne voit pas tous les services en ligne :"
+          docker logs --tail 20 mon-collector
+          exit 1
+          EOF
+
+      - name: Refermer le port SSH
+        if: always() && steps.ec2.outputs.actif == 'true'
+        run: |
+          [ -n "${RUNNER_IP:-}" ] && aws ec2 revoke-security-group-ingress \
+            --group-id "$SG" --protocol tcp --port 22 --cidr "$RUNNER_IP/32" || true

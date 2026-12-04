@@ -72,3 +72,11 @@ jobs:
             ${{ env.REGISTRE }}/monitoring-collector:latest
             ${{ env.REGISTRE }}/monitoring-collector:${{ github.sha }}
           labels: org.opencontainers.image.source=${{ env.SOURCE }}
+
+  # Déploiement continu : la version testée et publiée part en production sur EC2.
+  deploiement:
+    name: Déploiement sur EC2
+    needs: publication
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/deploy.yml
+    secrets: inherit

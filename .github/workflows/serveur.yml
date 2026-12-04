@@ -1,0 +1,60 @@
+name: Serveur
+
+# Pilotage de l'instance EC2 depuis GitHub : bouton "Run workflow" -> démarrer / arrêter / état.
+# Au démarrage, la dernière version est déployée et le lien d'accès à Grafana est affiché.
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Action sur l'instance EC2"
+        type: choice
+        options: [demarrer, arreter, etat]
+        default: etat
+
+jobs:
+  piloter:
+    name: ${{ inputs.action }}
+    runs-on: ubuntu-latest
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      EC2_NAME: ${{ vars.EC2_NAME }}
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: ${{ inputs.action }}
+        run: |
+          ID=$(aws ec2 describe-instances --filters "Name=tag:Name,Values=$EC2_NAME" \
+               "Name=instance-state-name,Values=pending,running,stopping,stopped" \
+               --query 'Reservations[0].Instances[0].InstanceId' --output text)
+          case "${{ inputs.action }}" in
+            demarrer)
+              aws ec2 start-instances --instance-ids "$ID" > /dev/null
+              aws ec2 wait instance-running --instance-ids "$ID" ;;
+            arreter)
+              aws ec2 stop-instances --instance-ids "$ID" > /dev/null
+              aws ec2 wait instance-stopped --instance-ids "$ID" ;;
+          esac
+          read -r ETAT IP <<< "$(aws ec2 describe-instances --instance-ids "$ID" \
+               --query 'Reservations[0].Instances[0].[State.Name,PublicIpAddress]' --output text)"
+          {
+            echo "## Instance \`$EC2_NAME\` : **$ETAT**"
+            if [ "$ETAT" = "running" ]; then
+              echo "- Adresse IP : \`$IP\`"
+              echo "- Accès à Grafana (tunnel SSH), puis ouvrir http://localhost:3001 :"
+              echo '```powershell'
+              echo "ssh -i \"\$env:USERPROFILE\\.ssh\\monitoring-key.pem\" -L 3001:localhost:3000 ubuntu@$IP"
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat "$GITHUB_STEP_SUMMARY"
+
+  deployer:
+    name: Déploiement après démarrage
+    needs: piloter
+    if: inputs.action == 'demarrer'
+    uses: ./.github/workflows/deploy.yml
+    secrets: inherit
