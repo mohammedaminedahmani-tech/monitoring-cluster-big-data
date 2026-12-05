@@ -220,6 +220,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       DOSSIER_MODELES: /opt/modeles
+      ENTRAINEMENT_HEURES: ${ENTRAINEMENT_HEURES:-24}   # comportement récent seulement (0 = tout)
     command: >
       /opt/spark/bin/spark-submit --master local[2] --driver-memory 768m
       --packages org.postgresql:postgresql:42.7.4

@@ -37,6 +37,9 @@ PG_PROPS = {"user": os.getenv("POSTGRES_USER", "monitoring"),
             "password": os.getenv("POSTGRES_PASSWORD", ""),
             "driver": "org.postgresql.Driver"}
 DOSSIER = os.getenv("DOSSIER_MODELES", "/opt/modeles")
+# Apprendre seulement le comportement RÉCENT du cluster (0 = tout l'historique) : quand le cluster change
+# (ex. passage à Spark sur YARN), l'ancien comportement ne doit plus servir de référence.
+HEURES = float(os.getenv("ENTRAINEMENT_HEURES", "24"))
 
 
 def calculer_profils(df):
@@ -133,7 +136,11 @@ def main():
     spark.sparkContext.setLogLevel("WARN")
 
     historique = spark.read.jdbc(PG_URL, "metriques_systeme", properties=PG_PROPS)
-    print(f"\nHistorique : {historique.count()} fenêtres d'1 minute")
+    if HEURES > 0:
+        debut = F.expr(f"current_timestamp() - INTERVAL {int(HEURES * 60)} MINUTES")
+        historique = historique.where(F.col("fenetre_fin") >= debut)
+    periode = f"{HEURES:g} dernières heures" if HEURES > 0 else "tout l'historique"
+    print(f"\nHistorique ({periode}) : {historique.count()} fenêtres d'1 minute")
 
     modele, kmeans, rapport = entrainer(historique)
 

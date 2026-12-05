@@ -11,8 +11,9 @@
 
 Plateforme de supervision **intelligente** d'un cluster **Hadoop + Spark sur YARN** : elle collecte l'état
 du cluster toutes les 5 secondes, l'analyse en temps réel avec **Kafka** et **Spark Structured Streaming**,
-détecte les pannes par des **règles** et les comportements anormaux par **machine learning**, puis
-**répare elle-même** ce qui peut l'être. Tout est conteneurisé, testé de bout en bout et **déployé
+détecte les pannes par des **règles** et les comportements anormaux par **machine learning**,
+**anticipe** les saturations avant qu'elles arrivent, puis **répare elle-même** ce qui peut l'être
+(5 types de réparation, avec garde-fous). Tout est conteneurisé, testé de bout en bout et **déployé
 automatiquement sur AWS EC2** par une chaîne **CI/CD GitHub Actions**.
 
 > Projet de module Big Data Analytics — ENSA Fès — 3IACN — 2026/2027
@@ -20,6 +21,7 @@ automatiquement sur AWS EC2** par une chaîne **CI/CD GitHub Actions**.
 
 ```
 panne → détection (~20 s) → alerte → auto-réparation (~30 s) → résolution (~1 min) — sans intervention humaine
+tendance → prévision (« 90 % dans ~8 min ») → nettoyage préventif → la saturation n'arrive jamais
 ```
 
 ---
@@ -55,11 +57,12 @@ inhabituels, les présenter dans un tableau de bord unique, et réparer automati
                   • fenêtres glissantes d'1 min (pas de 30 s, watermark 30 s)    │  │
                   • règles d'alerte (avec délais anti-fausses alertes)           │  │
                   • score d'anomalie ML par conteneur (> 1 = anomalie)           │  │
+                  • prévisions : tendance (régression linéaire) -> saturation    │  │
                   • cycle de vie des alertes -> publiées dans `alerts` ──────────┼──┘
                  ▼                                                               │
  4. STOCKAGE      PostgreSQL — mesures, fenêtres + score, services, alertes, actions
                  ▼                                                               │
- 5. RESTITUTION   Grafana — 24 panneaux "as code", annotations des alertes et réparations
+ 5. RESTITUTION   Grafana — 26 panneaux "as code", annotations des alertes et réparations
                                                                                  │
  6. AUTO-RÉPARATION  mon-autoreparation — écoute `alerts`, attend 30 s, répare ──┘
  7. ML (hors ligne)  ml-trainer — KMeans (Spark MLlib), modèle rechargé à chaud par le streaming
@@ -74,6 +77,7 @@ inhabituels, les présenter dans un tableau de bord unique, et réparer automati
 | YARN | ResourceManager REST (`/ws/v1/cluster/metrics`) | NodeManagers actifs/perdus, mémoire allouée, applications |
 | Applications Spark | ResourceManager REST (`/ws/v1/cluster/apps`) | applications en cours / en attente, conteneurs, mémoire |
 | Jobs Spark | ResourceManager REST (applications terminées) | jobs réussis / en échec sur 15 min, durée moyenne et maximale |
+| Données du projet | WebHDFS (`GETCONTENTSUMMARY` de `/data`) | volume réel (octets écrits × réplication), part du budget alloué |
 
 ## 4. Alertes
 
@@ -84,8 +88,9 @@ automatiquement quand la condition disparaît. Elle est publiée sur le topic Ka
 |---|---|---|
 | 📏 Pannes | conteneur absent, service injoignable, DataNode / NodeManager manquant | **immédiate** (~20 s) |
 | 📏 Surcharges | CPU > 80 % ou mémoire > 85 % sur 1 min, mémoire YARN saturée, blocs sous-répliqués | après un **délai** (1 à 2 min) |
-| 📏 Jobs Spark | job en échec, job anormalement long (> 5 min) | immédiate |
+| 📏 Jobs Spark | job en échec, job anormalement long (> 5 min), application bloquée en attente (> 5 min) | immédiate |
 | 🤖 Anomalie (ML) | comportement inhabituel **pour ce conteneur**, même sous les seuils fixes | ~30 s – 1 min |
+| 🔮 Prévision | saturation des données HDFS prévue (< 60 min), mémoire d'un conteneur prévue à 95 % (< 30 min) | **avant** le problème |
 
 **Délais anti-fausses alertes** (équivalent du `for:` de Prometheus) : une surcharge doit **durer** avant
 d'alerter. Exemple : pendant un job, la mémoire YARN est normalement pleine ; on n'alerte que si elle le
@@ -93,22 +98,47 @@ reste plus de 2 minutes (jobs bloqués). Les pannes, elles, sont signalées imm�
 
 **Détection d'anomalies :** chaque conteneur est comparé à **son propre profil habituel** (médiane / MAD),
 puis un KMeans (k choisi par silhouette) apprend les états normaux du cluster ; le seuil de chaque
-conteneur suit la règle de Tukey (Q3 + 3·IQR, minimum 3).
+conteneur suit la règle de Tukey (Q3 + 3·IQR, minimum 3). Le modèle apprend sur une **fenêtre récente**
+(`ENTRAINEMENT_HEURES`, 24 h par défaut) : quand le cluster change (nouvelle version, Spark sur YARN…),
+l'ancien comportement ne sert plus de référence.
+
+### 🔮 Anticipation : prévoir la saturation avant qu'elle arrive
+
+Pour l'espace des données HDFS et la mémoire de chaque conteneur, le traitement en continu calcule la
+**tendance** sur la dernière heure (régression linéaire) et le temps restant avant le seuil :
+
+```
+temps restant = (seuil − valeur actuelle) / pente        -> alerte si < 60 min (HDFS) ou < 30 min (mémoire)
+```
+
+Pour éviter les fausses prévisions : au moins **10 min** de mesures, une tendance **montante** et
+**régulière** (coefficient **R² ≥ 0,6**). Le volume HDFS est mesuré en octets **réellement écrits** ×
+réplication (`length`), et non en espace réservé (`spaceConsumed`) : pendant une écriture, HDFS réserve
+un bloc complet de 128 Mo par fichier, ce qui créait de faux pics.
 
 ## 5. Auto-réparation
 
-Le service `mon-autoreparation` écoute les alertes et agit seul :
+Le service `mon-autoreparation` écoute les alertes (topic `alerts`) et agit seul. **5 types de réparation** :
 
-| Alerte | Action automatique |
-|---|---|
-| `conteneur_absent` (DataNode, NodeManager, NameNode…) | `docker start` du conteneur |
-| `service_injoignable` (HDFS, YARN) | `docker restart` du NameNode / ResourceManager |
-| surcharge, anomalie ML, job en échec | **aucune** : un humain décide (ne pas tuer un vrai job à l'aveugle) |
+| # | Alerte | Action automatique | Nature |
+|---|---|---|---|
+| 1 | `conteneur_absent` (DataNode, NodeManager, NameNode…) | `docker start` du conteneur | corrective |
+| 2 | `service_injoignable` (HDFS, YARN) | `docker restart` du NameNode / ResourceManager | corrective |
+| 3 | `jobs_en_echec` (dernier job Spark échoué) | relance du cycle de jobs (`cycle.sh`) | corrective |
+| 4 | `application_bloquee` (en attente de ressources > 5 min) | arrêt de l'application via l'API REST de YARN | corrective |
+| 5 | `hdfs_saturation_prevue` (🔮 prévision) | suppression des plus anciens lots (garde les 6 plus récents) | **préventive** |
 
-**Garde-fous :** attente de 30 s avant d'agir (le problème peut disparaître seul) ; au maximum
-**3 tentatives par heure** et par conteneur, puis abandon tracé (« intervention humaine requise ») ; seuls
-les conteneurs du cluster sont réparables ; interrupteur `AUTOREPARATION_ACTIVE`. Chaque action est
-enregistrée (table `actions_reparation`) et affichée dans Grafana.
+Les surcharges et anomalies ML ne sont **pas** réparées automatiquement : leur cause peut être un vrai
+travail en cours, qu'il ne faut pas interrompre à l'aveugle. Elles restent pour un humain.
+
+**Garde-fous :**
+- attente de **30 s** avant d'agir : si l'alerte se résout seule, la réparation est **annulée** (tracé) ;
+- au maximum **3 tentatives par heure** et par conteneur, puis abandon tracé (« intervention humaine requise ») ;
+- **une réparation ne doit pas en casser une autre** : le nettoyage HDFS attend la fin des jobs Spark en
+  cours (vérifié auprès de YARN), au plus 5 min, car la saturation reste prioritaire ;
+- seuls les conteneurs du cluster sont réparables ; interrupteur `AUTOREPARATION_ACTIVE`.
+
+Chaque action est enregistrée (table `actions_reparation`) et affichée dans Grafana (tableau et annotations).
 
 ## 6. Stack technique
 
@@ -129,10 +159,12 @@ cp .env.example .env                        # puis changer les mots de passe
 docker compose --profile cluster up -d      # plateforme + cluster Hadoop / YARN / Spark
 ```
 
-Après environ 1 h de collecte, entraîner le modèle de détection d'anomalies :
+Après quelques heures de collecte, entraîner le modèle de détection d'anomalies :
 
 ```bash
-docker compose --profile ml run --rm ml-trainer   # rechargé à chaud par le streaming
+docker compose --profile ml run --rm ml-trainer                           # 24 dernières heures
+docker compose --profile ml run --rm -e ENTRAINEMENT_HEURES=10 ml-trainer # fenêtre plus courte
+docker compose restart spark-processor                                    # recharge le modèle
 ```
 
 | Interface | Adresse |
@@ -146,14 +178,24 @@ Rejouer les scénarios de démonstration :
 ```bash
 docker stop datanode2                       # panne : alerte en ~20 s, réparée seule en ~1 min
 docker exec -d datanode1 timeout 180 sh -c "while true; do :; done"   # surcharge CPU de 3 min
+yarn application -kill <id du job rapport-ventes>   # (dans resourcemanager) job en échec -> relancé seul
 docker exec spark-client sh -c '/opt/spark/bin/spark-submit \
   --class org.apache.spark.examples.SparkPi /opt/spark/examples/jars/spark-examples_*.jar 200'   # calcul sur YARN
+```
+
+Démo de la **prévision** : mettre `BUDGET_DONNEES_MO=800` dans `.env`, `docker compose up -d collector`,
+puis ajouter des lots de ventes (≈ +2,4 % par lot) :
+
+```powershell
+for ($i=1; $i -le 25; $i++) { docker exec spark-client /opt/spark/bin/spark-sql --hivevar lot=demo$i `
+  --hivevar lignes=1000000 -f /opt/jobs/ingestion_ventes.sql 2>$null | Out-Null }
+# ~10 min : alerte 🔮 à ~70 % -> nettoyage préventif -> la courbe chute avant 90 %
 ```
 
 ## 8. Tests, CI/CD et déploiement sur AWS
 
 ```
-git push ─┬─> CI : flake8 + 48 tests pytest + validation Docker + construction des 3 images
+git push ─┬─> CI : flake8 + 60 tests pytest + validation Docker + construction des 3 images
           └─> E2E : plateforme + cluster démarrés sur une VM GitHub
                     • calcul SparkPi sur YARN, jobs réguliers réussis
                     • panne de datanode2 -> alerte CRITIQUE -> AUTO-RÉPARATION -> résolution
@@ -184,7 +226,7 @@ Tests en local :
 
 ```bash
 pip install -r requirements-dev.txt
-python -m pytest -v      # 48 tests : collecte, règles, délais, ML, alertes, auto-réparation
+python -m pytest -v      # 60 tests : collecte, règles, délais, prévisions, ML, alertes, auto-réparation
 python -m flake8
 bash scripts/test_e2e.sh # test de bout en bout (Linux / Git Bash)
 ```
@@ -217,18 +259,21 @@ Projet-Monitoring/
 | 7 | DevOps : tests, flake8, CI GitHub Actions, collecteur conteneurisé | ✅ |
 | 8 | Cluster intégré, test E2E, images GHCR, déploiement continu sur AWS EC2 | ✅ |
 | 9 | Spark sur YARN (2 NodeManagers), jobs Spark réguliers sur HDFS, suivi des jobs | ✅ |
-| 10 | Délais anti-fausses alertes et **auto-réparation** | ✅ |
-| 11 | Réentraînement du modèle sur le nouveau cluster, rapport et soutenance | 🔄 |
+| 10 | Délais anti-fausses alertes et **auto-réparation** (2 types) | ✅ |
+| 11 | **5 réparations**, **prévisions** (HDFS, mémoire), garde-fous, ML sur fenêtre récente | ✅ |
+| 12 | Rapport et soutenance | 🔄 |
 
 **Scénarios validés (et rejoués à chaque push par le test E2E) :** arrêt d'un DataNode → alerte CRITIQUE
 en ~20 s (contre ~10 min pour HDFS) → redémarrage automatique en ~30 s → alerte résolue en ~1 min,
-sans intervention humaine. Surcharge CPU d'un DataNode → anomalie ML puis règle de seuil, résolues
-après la fin de la charge.
+sans intervention humaine. Job Spark tué → alerte → **relance automatique** en 30 s. Remplissage de
+HDFS → **prévision** de saturation à ~70 % → **nettoyage préventif** → la saturation n'arrive pas.
+Surcharge CPU d'un DataNode → anomalie ML puis règle de seuil, résolues après la fin de la charge.
 
 ## 11. Améliorations possibles
 
-- Réentraînement **périodique** du modèle, pour suivre la dérive des données (*data drift*).
-- Détection d'anomalies sur la **durée des jobs** Spark (ML), et prévision de saturation (HDFS, mémoire).
+- Réentraînement **automatique chaque nuit** (workflow planifié), pour suivre les nouvelles versions
+  déployées et la dérive des données (*data drift*).
+- Détection d'anomalies sur la **durée des jobs** Spark (ML) ; modèles de prévision saisonniers.
 - **Mise à l'échelle automatique** des NodeManagers selon la charge, avec **Kubernetes** (k3s).
 - Authentification GitHub → AWS par **OIDC** (rôle IAM temporaire) et HTTPS avec nom de domaine.
 - Infrastructure décrite en code (**Terraform**).
