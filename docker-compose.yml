@@ -330,7 +330,7 @@ services:
       HADOOP_CONF_DIR: /opt/hadoop-conf
       HADOOP_USER_NAME: hadoop
       INTERVALLE_JOBS: ${INTERVALLE_JOBS:-300}
-      LIGNES_PAR_LOT: ${LIGNES_PAR_LOT:-500000}
+      NB_MOIS: ${NB_MOIS:-20}                     # rotation sur 20 mois réels (janv. 2017 -> août 2018)
     volumes:
       - ./cluster/hadoop:/opt/hadoop-conf:ro
       - ./cluster/spark/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf:ro

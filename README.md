@@ -44,7 +44,7 @@ inhabituels, les présenter dans un tableau de bord unique, et réparer automati
 │ HDFS  : NameNode + 2 DataNodes                         (stockage, réplication 2)             │
 │ YARN  : ResourceManager + 2 NodeManagers               (ressources : 2 × 2 Go, 2 × 2 cœurs)  │
 │ Spark : spark-client -> applications Spark SUR YARN    (exécutées par les NodeManagers)      │
-│         jobs toutes les 5 min : ingestion de 500 000 ventes -> HDFS, puis rapport agrégé     │
+│         jobs toutes les 5 min sur des VENTES RÉELLES (Olist) : ingestion d'un mois, rapport  │
 └────────────────┬─────────────────────────────────────────────────────────────▲───────────────┘
                  │ docker stats + API JMX/REST (HDFS, YARN, applications Spark)  │ docker start / restart
                  ▼                                                               │
@@ -67,6 +67,21 @@ inhabituels, les présenter dans un tableau de bord unique, et réparer automati
  6. AUTO-RÉPARATION  mon-autoreparation — écoute `alerts`, attend 30 s, répare ──┘
  7. ML (hors ligne)  ml-trainer — KMeans (Spark MLlib), modèle rechargé à chaud par le streaming
 ```
+
+### Données traitées : ventes réelles Olist
+
+Le cluster travaille sur le jeu de données public **Olist** (place de marché brésilienne) : environ
+**100 000 commandes réelles anonymisées** (112 650 articles vendus, 2016 – 2018), avec clients, produits,
+paiements, livraisons et avis.
+
+| Étape | Job | Résultat dans HDFS |
+|---|---|---|
+| Chargement (une fois) | `preparer_olist.py` : téléchargement des 8 CSV, zone brute, jointure | `/olist/brut` (CSV, 62 Mo) → `/olist/commandes` (Parquet partitionné par mois, 7 Mo) |
+| Ingestion (toutes les 5 min, sur YARN) | `ingestion_ventes.sql` : rejoue **un mois** de ventes (rotation sur 20 mois) | `/data/ventes/lot=N` |
+| Rapport (toutes les 5 min, sur YARN) | `rapport_ventes.sql` : par état et par catégorie | `/data/rapports/…` : commandes, chiffre d'affaires, délai de livraison, taux de retard, note client |
+
+> Source : [Brazilian E-Commerce Public Dataset by Olist](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce)
+> (licence CC BY-NC-SA 4.0), téléchargé depuis une copie GitHub figée sur un commit précis.
 
 ## 3. Métriques collectées
 
@@ -183,12 +198,12 @@ docker exec spark-client sh -c '/opt/spark/bin/spark-submit \
   --class org.apache.spark.examples.SparkPi /opt/spark/examples/jars/spark-examples_*.jar 200'   # calcul sur YARN
 ```
 
-Démo de la **prévision** : mettre `BUDGET_DONNEES_MO=800` dans `.env`, `docker compose up -d collector`,
-puis ajouter des lots de ventes (≈ +2,4 % par lot) :
+Démo de la **prévision** : mettre `BUDGET_DONNEES_MO=300` dans `.env`, `docker compose up -d collector`,
+puis simuler un pic de charge (le mois du Black Friday 2017, copié 30 fois par lot, ≈ +6 % par lot) :
 
 ```powershell
-for ($i=1; $i -le 25; $i++) { docker exec spark-client /opt/spark/bin/spark-sql --hivevar lot=demo$i `
-  --hivevar lignes=1000000 -f /opt/jobs/ingestion_ventes.sql 2>$null | Out-Null }
+for ($i=1; $i -le 20; $i++) { docker exec spark-client /opt/spark/bin/spark-sql --hivevar lot=demo$i `
+  --hivevar mois=2017-11 --hivevar copies=30 -f /opt/jobs/ingestion_ventes.sql 2>$null | Out-Null }
 # ~10 min : alerte 🔮 à ~70 % -> nettoyage préventif -> la courbe chute avant 90 %
 ```
 

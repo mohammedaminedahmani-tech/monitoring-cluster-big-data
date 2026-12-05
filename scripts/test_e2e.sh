@@ -3,7 +3,8 @@
 #
 # 1. démarre la plateforme ET le cluster Hadoop/Spark (profil "cluster") ;
 # 2. attend que la chaîne collecteur -> Kafka -> Spark -> PostgreSQL fonctionne,
-#    puis exécute un calcul Spark sur YARN (SparkPi) ;
+#    puis exécute un calcul Spark sur YARN (SparkPi) et vérifie que le jeu de données réel Olist est
+#    chargé dans HDFS et analysé par les jobs réguliers ;
 # 3. provoque une panne : arrêt du conteneur datanode2 ;
 # 4. vérifie qu'une alerte CRITIQUE "conteneur_absent" s'ouvre ;
 # 5. vérifie que l'auto-réparation redémarre datanode2 seule et que l'alerte passe à RESOLUE.
@@ -60,6 +61,17 @@ fi
 attendre "les jobs Spark réguliers (ingestion + rapport) réussissent" 600 \
   "SELECT coalesce(max(valeur), 0) >= 1 FROM metriques_services
    WHERE service = 'jobs' AND metrique = 'jobs_reussis'" "t"
+
+echo "===== Données réelles Olist : chargées dans HDFS puis analysées par les jobs ====="
+debut=$SECONDS
+until docker exec namenode hdfs dfs -test -e /data/rapports/ventes_par_etat_et_categorie/_SUCCESS 2>/dev/null; do
+  if (( SECONDS - debut > 600 )); then
+    echo "ECHEC  aucun rapport Olist dans HDFS après 600 s :"; docker logs --tail 30 spark-client; exit 1
+  fi
+  sleep 10
+done
+echo "OK  rapport des ventes Olist écrit dans HDFS ($((SECONDS - debut))s)"
+docker exec namenode hdfs dfs -du -s -h /olist/brut /olist/commandes /data/ventes
 
 echo "===== 3. Panne : arrêt de datanode2 ====="
 docker stop datanode2
