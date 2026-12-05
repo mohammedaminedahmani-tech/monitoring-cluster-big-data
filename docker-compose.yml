@@ -135,6 +135,32 @@ services:
     mem_limit: 192m
     restart: unless-stopped
 
+  # ---------- Auto-réparation : écoute les alertes et répare le cluster ----------
+  autoreparation:
+    build:
+      context: .
+      dockerfile: autoreparation/Dockerfile
+    image: ${IMAGE_PREFIX:-}monitoring-autoreparation:${IMAGE_TAG:-1.0}
+    container_name: mon-autoreparation
+    depends_on:
+      kafka:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    environment:
+      KAFKA_BOOTSTRAP: mon-kafka:29092
+      POSTGRES_HOST: mon-postgres
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      AUTOREPARATION_ACTIVE: ${AUTOREPARATION_ACTIVE:-true}   # interrupteur
+      AUTOREPARATION_DELAI: ${AUTOREPARATION_DELAI:-30}       # secondes avant d'agir
+      AUTOREPARATION_MAX_TENTATIVES: ${AUTOREPARATION_MAX_TENTATIVES:-3}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    mem_limit: 128m
+    restart: unless-stopped
+
   # ---------- Traitement : Spark Structured Streaming ----------
   spark-processor:
     build: ./processing

@@ -54,6 +54,19 @@ CREATE TABLE IF NOT EXISTS alertes (
     resolue_le  TIMESTAMPTZ
 );
 
+-- Actions de l'auto-réparation (créée aussi par le service lui-même si elle n'existe pas)
+CREATE TABLE IF NOT EXISTS actions_reparation (
+    id          BIGSERIAL PRIMARY KEY,
+    horodatage  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    source      TEXT NOT NULL,       -- source de l'alerte (conteneur ou service)
+    code        TEXT NOT NULL,       -- code de l'alerte (ex. conteneur_absent)
+    conteneur   TEXT NOT NULL,       -- conteneur sur lequel on agit
+    action      TEXT NOT NULL,       -- start, restart ou abandon
+    resultat    TEXT NOT NULL,       -- SUCCES, ECHEC ou ABANDON
+    message     TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_actions_reparation ON actions_reparation (conteneur, horodatage DESC);
 CREATE INDEX IF NOT EXISTS idx_mesures_systeme ON mesures_systeme (conteneur, horodatage DESC);
 CREATE INDEX IF NOT EXISTS idx_metriques_systeme ON metriques_systeme (conteneur, fenetre_debut DESC);
 CREATE INDEX IF NOT EXISTS idx_metriques_services_service ON metriques_services (service, metrique, horodatage);

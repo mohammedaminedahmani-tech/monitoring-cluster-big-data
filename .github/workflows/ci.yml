@@ -36,3 +36,5 @@ jobs:
         run: docker build -t monitoring-spark-processor:ci ./processing
       - name: Construire l'image du collecteur
         run: docker build -f collector/Dockerfile -t monitoring-collector:ci .
+      - name: Construire l'image de l'auto-réparation
+        run: docker build -f autoreparation/Dockerfile -t monitoring-autoreparation:ci .

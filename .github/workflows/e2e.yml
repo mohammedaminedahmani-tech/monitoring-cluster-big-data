@@ -73,6 +73,17 @@ jobs:
             ${{ env.REGISTRE }}/monitoring-collector:${{ github.sha }}
           labels: org.opencontainers.image.source=${{ env.SOURCE }}
 
+      - name: Image de l'auto-réparation
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: autoreparation/Dockerfile
+          push: true
+          tags: |
+            ${{ env.REGISTRE }}/monitoring-autoreparation:latest
+            ${{ env.REGISTRE }}/monitoring-autoreparation:${{ github.sha }}
+          labels: org.opencontainers.image.source=${{ env.SOURCE }}
+
   # Déploiement continu : la version testée et publiée part en production sur EC2.
   deploiement:
     name: Déploiement sur EC2

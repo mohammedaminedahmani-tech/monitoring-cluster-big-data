@@ -6,7 +6,7 @@
 #    puis exécute un calcul Spark sur YARN (SparkPi) ;
 # 3. provoque une panne : arrêt du conteneur datanode2 ;
 # 4. vérifie qu'une alerte CRITIQUE "conteneur_absent" s'ouvre ;
-# 5. redémarre datanode2 et vérifie que l'alerte passe à RESOLUE.
+# 5. vérifie que l'auto-réparation redémarre datanode2 seule et que l'alerte passe à RESOLUE.
 #
 # Utilisé par la CI (.github/workflows/e2e.yml) ; lançable aussi à la main (Linux / Git Bash).
 set -euo pipefail
@@ -67,11 +67,17 @@ attendre "alerte CRITIQUE conteneur_absent OUVERTE" 120 \
   "SELECT count(*) FROM alertes WHERE source = 'datanode2' AND code = 'conteneur_absent'
    AND niveau = 'CRITIQUE' AND statut = 'OUVERTE'" "1"
 
-echo "===== 4. Réparation : redémarrage de datanode2 ====="
-docker start datanode2
+echo "===== 4. Auto-réparation : aucune intervention humaine ====="
+attendre "datanode2 redémarré automatiquement par l'auto-réparation" 180 \
+  "SELECT count(*) > 0 FROM actions_reparation WHERE conteneur = 'datanode2'
+   AND action = 'start' AND resultat = 'SUCCES'" "t"
 attendre "alerte passée à RESOLUE" 180 \
   "SELECT count(*) FROM alertes WHERE source = 'datanode2' AND code = 'conteneur_absent'
    AND statut = 'OUVERTE'" "0"
+
+echo "===== Actions de l'auto-réparation ====="
+docker exec mon-postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c \
+  "SELECT horodatage, conteneur, action, resultat, message FROM actions_reparation ORDER BY horodatage"
 
 echo "===== Chronologie des alertes ====="
 docker exec mon-postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c \
