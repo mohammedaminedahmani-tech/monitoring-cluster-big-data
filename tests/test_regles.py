@@ -60,8 +60,13 @@ def test_fenetre_normale():
 
 
 def test_jobs_spark_en_echec_et_lents():
-    jobs = {"disponible": 1, "jobs_reussis": 3, "jobs_en_echec": 1, "duree_max_s": 450.0}
+    jobs = {"disponible": 1, "jobs_reussis": 3, "dernier_job_echoue": 1, "duree_max_s": 450.0}
     conditions, evaluees = evaluer_services({"jobs": jobs}, CFG)
     assert codes(conditions) == {("jobs", "jobs_en_echec"), ("jobs", "jobs_lents")}
-    sains = {"disponible": 1, "jobs_reussis": 3, "jobs_en_echec": 0, "duree_max_s": 60.0}
+    sains = {"disponible": 1, "jobs_reussis": 3, "dernier_job_echoue": 0, "duree_max_s": 60.0}
     assert evaluer_services({"jobs": sains}, CFG)[0] == []
+
+
+def test_application_spark_bloquee():
+    conditions, _ = evaluer_services({"spark": {"disponible": 1, "attente_max_s": 420}}, CFG)
+    assert codes(conditions) == {("spark", "application_bloquee")}

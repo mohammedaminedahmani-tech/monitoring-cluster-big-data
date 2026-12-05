@@ -110,11 +110,17 @@ def parser_yarn(reponse):
     }
 
 
-def parser_spark(reponse):
+def parser_spark(reponse, maintenant_ms=None):
     """Applications Spark exécutées sur YARN (API /ws/v1/cluster/apps du ResourceManager) -> métriques Spark."""
+    if maintenant_ms is None:
+        maintenant_ms = time.time() * 1000
     apps = ((reponse or {}).get("apps") or {}).get("app") or []   # "apps" vaut null quand il n'y en a aucune
     en_cours = [a for a in apps if a.get("state") == "RUNNING"]
+    en_attente = [a for a in apps if a.get("state") == "ACCEPTED"]
+    attentes = [(maintenant_ms - (a.get("startedTime") or maintenant_ms)) / 1000 for a in en_attente]
     return {
+        # application qui attend des ressources depuis le plus longtemps (bloque les suivantes)
+        "attente_max_s": round(max(attentes), 1) if attentes else 0.0,
         "apps_en_cours": len(en_cours),
         "apps_en_attente": sum(1 for a in apps if a.get("state") == "ACCEPTED"),
         "conteneurs": sum(a.get("runningContainers", 0) or 0 for a in en_cours),
@@ -132,9 +138,30 @@ def parser_jobs(reponse, fenetre_minutes=15, maintenant_ms=None):
     recentes = [a for a in apps if (a.get("finishedTime") or 0) >= debut]
     reussies = [a for a in recentes if a.get("finalStatus") == "SUCCEEDED"]
     durees = [a.get("elapsedTime", 0) / 1000 for a in reussies]
+    derniere = max(recentes, key=lambda a: a.get("finishedTime") or 0, default=None)
     return {
+        # 1 si le job terminé le plus récemment a échoué : repasse à 0 dès qu'un job suivant réussit
+        "dernier_job_echoue": int(bool(derniere) and derniere.get("finalStatus") in ("FAILED", "KILLED")),
         "jobs_reussis": len(reussies),
         "jobs_en_echec": sum(1 for a in recentes if a.get("finalStatus") in ("FAILED", "KILLED")),
         "duree_moyenne_s": round(sum(durees) / len(durees), 1) if durees else 0.0,
         "duree_max_s": round(max(durees), 1) if durees else 0.0,
+    }
+
+
+def parser_donnees_hdfs(reponse, budget_mo=1024.0, replication=2):
+    """WebHDFS GETCONTENTSUMMARY du dossier /data -> volume des données du projet et part du budget alloué.
+
+    On mesure length (octets vraiment écrits) x réplication, et non spaceConsumed : pendant qu'un job
+    écrit, HDFS compte dans spaceConsumed un bloc complet réservé (128 Mo x réplicas) pour chaque fichier
+    en cours d'écriture, ce qui crée de faux pics et fausserait la prévision de saturation.
+    Si le dossier n'existe pas encore (aucun job lancé), le volume vaut 0.
+    """
+    resume = (reponse or {}).get("ContentSummary") or {}
+    mo = round((resume.get("length") or 0) * replication / 1024 / 1024, 2)
+    return {
+        "volume_mo": mo,
+        "budget_mo": budget_mo,
+        "occupation_pct": round(100 * mo / budget_mo, 2) if budget_mo else 0.0,
+        "fichiers": resume.get("fileCount", 0) or 0,
     }

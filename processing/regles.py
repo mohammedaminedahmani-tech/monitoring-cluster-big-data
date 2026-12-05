@@ -35,6 +35,11 @@ class ConfigRegles:
     seuil_disque_hdfs: float = 90.0     # espace HDFS utilisé (%)
     seuil_memoire_yarn: float = 90.0    # mémoire YARN allouée (%)
     seuil_duree_job: float = 300.0      # durée maximale normale d'un job Spark (s)
+    seuil_attente_app: float = 300.0    # une application Spark qui attend des ressources plus longtemps est bloquée
+    seuil_donnees_hdfs: float = 90.0    # % du budget HDFS des données : limite à ne pas atteindre
+    horizon_hdfs_min: float = 60.0      # on prévient si la limite HDFS sera atteinte dans moins de N min
+    seuil_memoire_prevision: float = 95.0
+    horizon_memoire_min: float = 30.0
     datanodes_attendus: int = 2
     nodemanagers_attendus: int = 2
     conteneurs_attendus: list = field(default_factory=list)
@@ -47,6 +52,11 @@ class ConfigRegles:
             seuil_disque_hdfs=float(os.getenv("SEUIL_DISQUE_HDFS", "90")),
             seuil_memoire_yarn=float(os.getenv("SEUIL_MEMOIRE_YARN", "90")),
             seuil_duree_job=float(os.getenv("SEUIL_DUREE_JOB", "300")),
+            seuil_attente_app=float(os.getenv("SEUIL_ATTENTE_APP", "300")),
+            seuil_donnees_hdfs=float(os.getenv("SEUIL_DONNEES_HDFS", "90")),
+            horizon_hdfs_min=float(os.getenv("HORIZON_HDFS_MIN", "60")),
+            seuil_memoire_prevision=float(os.getenv("SEUIL_MEMOIRE_PREVISION", "95")),
+            horizon_memoire_min=float(os.getenv("HORIZON_MEMOIRE_MIN", "30")),
             datanodes_attendus=int(os.getenv("DATANODES_ATTENDUS", "2")),
             nodemanagers_attendus=int(os.getenv("NODEMANAGERS_ATTENDUS", "2")),
             conteneurs_attendus=_liste_env(
@@ -96,10 +106,16 @@ def _regles_du_service(service, m, cfg):
             ("yarn_memoire_saturee", AVERTISSEMENT, m.get("memoire_allouee_pct"),
              lambda v: v > cfg.seuil_memoire_yarn, cfg.seuil_memoire_yarn, "YARN : mémoire allouée à {v:.1f} %"),
         ]
+    if service == "spark":
+        return [
+            ("application_bloquee", AVERTISSEMENT, m.get("attente_max_s"),
+             lambda v: v > cfg.seuil_attente_app, cfg.seuil_attente_app,
+             "YARN : une application Spark attend des ressources depuis {v:.0f} s (bloquée)"),
+        ]
     if service == "jobs":
         return [
-            ("jobs_en_echec", AVERTISSEMENT, m.get("jobs_en_echec"), lambda v: v > 0, 0,
-             "Spark : {v:.0f} job(s) en échec sur les 15 dernières minutes"),
+            ("jobs_en_echec", AVERTISSEMENT, m.get("dernier_job_echoue"), lambda v: v > 0, 0,
+             "Spark : le dernier job s'est terminé en échec"),
             ("jobs_lents", AVERTISSEMENT, m.get("duree_max_s"), lambda v: v > cfg.seuil_duree_job,
              cfg.seuil_duree_job, "Spark : un job a duré {v:.0f} s (normal : moins de {s:.0f} s)"),
         ]
@@ -147,4 +163,35 @@ def evaluer_fenetre(conteneur, cpu_moy, mem_pct_moy, cfg):
         conditions.append(Condition("memoire_elevee", conteneur, AVERTISSEMENT,
                                     f"Mémoire moyenne de {conteneur} à {mem_pct_moy:.1f} % sur 1 min",
                                     mem_pct_moy, cfg.seuil_memoire, delai_s=DELAIS_ALERTE["memoire_elevee"]))
+    return conditions, evaluees
+
+
+def evaluer_previsions(previsions, services, memoires, instant_s, cfg):
+    """Règles PRÉDICTIVES : alerte quand une limite sera atteinte bientôt, AVANT la saturation.
+
+    - données du projet dans HDFS (part du budget alloué) -> action préventive possible (nettoyage) ;
+    - mémoire de chaque conteneur (ex. : fuite mémoire lente) -> alerte seulement.
+    """
+    conditions, evaluees = [], set()
+    donnees = services.get("donnees") or {}
+    if donnees.get("disponible", 1) and donnees.get("occupation_pct") is not None:
+        previsions.ajouter("donnees", "occupation_pct", instant_s, donnees["occupation_pct"])
+        evaluees.add(("donnees", "hdfs_saturation_prevue"))
+        reste = previsions.secondes_avant("donnees", "occupation_pct", cfg.seuil_donnees_hdfs)
+        if reste is not None and reste <= cfg.horizon_hdfs_min * 60:
+            conditions.append(Condition(
+                "hdfs_saturation_prevue", "donnees", AVERTISSEMENT,
+                f"Prévision : les données HDFS atteindront {cfg.seuil_donnees_hdfs:.0f} % de leur budget "
+                f"dans environ {reste / 60:.0f} min (actuellement {donnees['occupation_pct']:.1f} %)",
+                round(reste / 60, 1), cfg.horizon_hdfs_min, type="prevision"))
+    for conteneur, mem_pct in memoires.items():
+        previsions.ajouter(conteneur, "mem_pct", instant_s, mem_pct)
+        evaluees.add((conteneur, "memoire_saturation_prevue"))
+        reste = previsions.secondes_avant(conteneur, "mem_pct", cfg.seuil_memoire_prevision)
+        if reste is not None and 0 < reste <= cfg.horizon_memoire_min * 60:
+            conditions.append(Condition(
+                "memoire_saturation_prevue", conteneur, AVERTISSEMENT,
+                f"Prévision : la mémoire de {conteneur} atteindra {cfg.seuil_memoire_prevision:.0f} % "
+                f"dans environ {reste / 60:.0f} min (actuellement {mem_pct:.1f} %)",
+                round(reste / 60, 1), cfg.horizon_memoire_min, type="prevision", delai_s=60))
     return conditions, evaluees

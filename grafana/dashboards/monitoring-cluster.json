@@ -9,7 +9,7 @@
   ],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 5,
+  "version": 6,
   "editable": false,
   "refresh": "10s",
   "time": {
@@ -679,6 +679,11 @@
                         "text": "📏 règle",
                         "color": "text",
                         "index": 1
+                      },
+                      "prevision": {
+                        "text": "🔮 prévision",
+                        "color": "blue",
+                        "index": 2
                       }
                     }
                   }
@@ -1527,6 +1532,11 @@
                         "text": "📏 règle",
                         "color": "text",
                         "index": 1
+                      },
+                      "prevision": {
+                        "text": "🔮 prévision",
+                        "color": "blue",
+                        "index": 2
                       }
                     }
                   }
@@ -1940,6 +1950,146 @@
             ]
           }
         ]
+      }
+    },
+    {
+      "type": "row",
+      "title": "Prévisions (anticiper la saturation avant qu'elle arrive)",
+      "id": 32,
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 70
+      },
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "title": "Données du projet dans HDFS (% du budget) — nettoyage préventif avant 90 %",
+      "id": 33,
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "monitoring-pg"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 16,
+        "x": 0,
+        "y": 71
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "monitoring-pg"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "SELECT $__timeGroupAlias(horodatage,'1m'), 'Occupation du budget HDFS' AS metric, max(valeur) AS value FROM metriques_services WHERE service='donnees' AND metrique='occupation_pct' AND $__timeFilter(horodatage) GROUP BY 1 ORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100,
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 15,
+            "spanNulls": true,
+            "thresholdsStyle": {
+              "mode": "line+area"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "transparent",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 90
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Alertes prédictives ouvertes",
+      "id": 34,
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "monitoring-pg"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 16,
+        "y": 71
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "monitoring-pg"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT count(*) FROM alertes WHERE type = 'prevision' AND statut = 'OUVERTE'"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "0",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "blue",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
       }
     }
   ]

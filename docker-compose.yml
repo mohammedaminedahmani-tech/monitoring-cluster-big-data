@@ -127,6 +127,9 @@ services:
       YARN_METRICS_URL: http://host.docker.internal:8088/ws/v1/cluster/metrics
       SPARK_APPS_URL: http://host.docker.internal:8088/ws/v1/cluster/apps?applicationTypes=SPARK&states=RUNNING,ACCEPTED
       JOBS_SPARK_URL: http://host.docker.internal:8088/ws/v1/cluster/apps?applicationTypes=SPARK&states=FINISHED,FAILED,KILLED
+      DONNEES_HDFS_URL: http://host.docker.internal:9870/webhdfs/v1/data?op=GETCONTENTSUMMARY&user.name=hadoop
+      BUDGET_DONNEES_MO: ${BUDGET_DONNEES_MO:-1024}   # espace HDFS alloué aux données du projet
+      REPLICATION_HDFS: ${REPLICATION_HDFS:-2}        # facteur de réplication (hdfs-site.xml)
       CONTENEURS_IGNORES: ml-trainer,kafka-init   # conteneurs éphémères (tâches ponctuelles)
     extra_hosts:
       - "host.docker.internal:host-gateway"

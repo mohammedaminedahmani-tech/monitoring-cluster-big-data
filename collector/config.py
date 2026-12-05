@@ -26,6 +26,13 @@ JOBS_SPARK_URL = os.getenv(
     "http://localhost:8088/ws/v1/cluster/apps?applicationTypes=SPARK&states=FINISHED,FAILED,KILLED",
 )
 FENETRE_JOBS_MINUTES = float(os.getenv("FENETRE_JOBS_MINUTES", "15"))
+# Volume des données du projet dans HDFS (dossier /data) et budget d'espace qui leur est alloué
+DONNEES_HDFS_URL = os.getenv(
+    "DONNEES_HDFS_URL",
+    "http://localhost:9870/webhdfs/v1/data?op=GETCONTENTSUMMARY&user.name=hadoop",
+)
+BUDGET_DONNEES_MO = float(os.getenv("BUDGET_DONNEES_MO", "1024"))
+REPLICATION_HDFS = int(os.getenv("REPLICATION_HDFS", "2"))   # = dfs.replication de hdfs-site.xml
 
 # Conteneurs à ne pas surveiller : outils ponctuels (ex. l'entraînement du modèle de ML),
 # qui apparaissent puis disparaissent et fausseraient les alertes. Motifs séparés par des virgules.

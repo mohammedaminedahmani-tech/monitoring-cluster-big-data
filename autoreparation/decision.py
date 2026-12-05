@@ -1,9 +1,14 @@
 """Logique de décision de l'auto-réparation (fonctions pures, testées sans Docker ni Kafka).
 
 Principe : à chaque alerte qui le permet, on choisit UNE action sur UN conteneur du cluster.
-  - conteneur_absent      -> "docker start" du conteneur arrêté ;
-  - service_injoignable   -> "docker restart" du conteneur qui porte le service (NameNode, ResourceManager).
-Les autres alertes (surcharge, anomalie ML, jobs...) ne sont pas réparées automatiquement : leur cause
+  1. conteneur_absent        -> "start"          : redémarre le conteneur arrêté ;
+  2. service_injoignable     -> "restart"        : redémarre le conteneur qui porte le service ;
+  3. jobs_en_echec           -> "relancer_jobs"  : relance une fois le cycle de jobs Spark ;
+  4. application_bloquee     -> "debloquer_yarn" : arrête l'application Spark bloquée qui retient YARN ;
+  5. hdfs_saturation_prevue  -> "nettoyer_hdfs"  : supprime les plus anciens lots AVANT la saturation.
+     Garde-fou : si des jobs Spark tournent, le nettoyage est reporté (il ne doit pas supprimer des
+     fichiers en cours de lecture et provoquer un échec de job), au plus MAX_REPORTS fois.
+Les autres alertes (surcharge CPU/mémoire, anomalie ML) ne sont pas réparées automatiquement : leur cause
 peut être un vrai travail en cours, qu'il ne faut pas interrompre à l'aveugle. Elles restent pour un humain.
 """
 import os
@@ -53,6 +58,13 @@ def action_pour(source, code, cfg):
     elif code == "service_injoignable" and source in CONTENEUR_DU_SERVICE:
         conteneur = CONTENEUR_DU_SERVICE[source]
         commande, raison = "restart", f"le service {source.upper()} ne répond plus"
+    elif code == "jobs_en_echec":
+        conteneur, commande, raison = "spark-client", "relancer_jobs", "le dernier job Spark a échoué"
+    elif code == "application_bloquee":
+        conteneur, commande = "resourcemanager", "debloquer_yarn"
+        raison = "une application Spark bloque YARN en attendant des ressources"
+    elif code == "hdfs_saturation_prevue":
+        conteneur, commande, raison = "namenode", "nettoyer_hdfs", "saturation de HDFS prévue (action préventive)"
     else:
         return None
     if conteneur not in cfg.conteneurs_reparables:
@@ -70,3 +82,12 @@ def decider(source, code, tentatives_recentes, cfg):
     if tentatives_recentes >= cfg.max_tentatives:
         return "abandonner", action          # garde-fou : pas de boucle infinie de redémarrages
     return "agir", action
+
+
+def reporter_nettoyage(jobs_en_cours, reports_deja_faits, max_reports=10):
+    """True s'il faut attendre la fin des jobs Spark avant de nettoyer HDFS.
+
+    Une réparation ne doit pas en casser une autre : supprimer des lots pendant qu'un job les lit le ferait
+    échouer. Mais la saturation reste prioritaire : après max_reports reports, on nettoie quand même.
+    """
+    return jobs_en_cours > 0 and reports_deja_faits < max_reports

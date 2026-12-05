@@ -20,7 +20,8 @@ from pyspark.sql import functions as F
 from pyspark.sql.types import (DoubleType, IntegerType, MapType, StringType,
                                StructField, StructType, TimestampType)
 
-from regles import ConfigRegles, evaluer_fenetre, evaluer_presence, evaluer_services
+from prevision import Previsions
+from regles import ConfigRegles, evaluer_fenetre, evaluer_presence, evaluer_previsions, evaluer_services
 
 # ---------- Configuration (variables d'environnement) ----------
 KAFKA = os.getenv("KAFKA_BOOTSTRAP", "mon-kafka:29092")
@@ -40,6 +41,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)-7s | 
 log = logging.getLogger("streaming")
 
 CFG = ConfigRegles.depuis_env()
+PREVISIONS = Previsions()     # tendances des mesures (état gardé par le driver, sur la dernière heure)
 gestionnaire = None   # créé dans main() (connexion PostgreSQL + Kafka)
 detection = None      # créé dans main() (modèle de détection d'anomalies)
 
@@ -92,6 +94,14 @@ def regles_etat(systeme, services):
                systeme.filter(F.col("horodatage") >= F.lit(derniere - timedelta(seconds=8)))
                       .select("conteneur").distinct().collect()}
         c, e = evaluer_presence(vus, CFG)
+        conditions += c
+        evaluees |= e
+
+    # règles prédictives : tendance du volume HDFS et de la mémoire de chaque conteneur
+    if derniere is not None:
+        memoires = {r["conteneur"]: r["m"] for r in
+                    systeme.groupBy("conteneur").agg(F.max_by("mem_pct", "horodatage").alias("m")).collect()}
+        c, e = evaluer_previsions(PREVISIONS, derniers, memoires, derniere.timestamp(), CFG)
         conditions += c
         evaluees |= e
 

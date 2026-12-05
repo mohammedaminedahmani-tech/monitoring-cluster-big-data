@@ -6,7 +6,8 @@ import subprocess
 import requests
 
 from collector import config
-from collector.parsers import parser_docker_stats, parser_hdfs, parser_jobs, parser_spark, parser_yarn
+from collector.parsers import (parser_docker_stats, parser_donnees_hdfs, parser_hdfs, parser_jobs,
+                               parser_spark, parser_yarn)
 
 log = logging.getLogger(__name__)
 
@@ -33,6 +34,8 @@ def _a_surveiller(nom):
 
 def _appeler(url):
     reponse = requests.get(url, timeout=config.TIMEOUT_HTTP)
+    if reponse.status_code == 404 and "webhdfs" in url:
+        return {}                      # dossier HDFS pas encore créé : ce n'est pas une panne
     reponse.raise_for_status()
     return reponse.json()
 
@@ -59,4 +62,6 @@ def collecter_services():
         collecter_service("spark", config.SPARK_APPS_URL, parser_spark),
         collecter_service("jobs", config.JOBS_SPARK_URL,
                           lambda r: parser_jobs(r, config.FENETRE_JOBS_MINUTES)),
+        collecter_service("donnees", config.DONNEES_HDFS_URL,
+                          lambda r: parser_donnees_hdfs(r, config.BUDGET_DONNEES_MO, config.REPLICATION_HDFS)),
     ]

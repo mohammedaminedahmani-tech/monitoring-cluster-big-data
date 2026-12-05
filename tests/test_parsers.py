@@ -2,7 +2,7 @@
 import pytest
 
 from collector.parsers import (couple_en_mo, groupe_du_conteneur, parser_docker_stats, parser_hdfs,
-                               parser_jobs, parser_spark, parser_yarn, pourcentage, taille_en_mo)
+                               parser_donnees_hdfs, parser_jobs, parser_spark, parser_yarn, pourcentage, taille_en_mo)
 
 
 @pytest.mark.parametrize("texte, attendu", [("12.5%", 12.5), ("0%", 0.0), ("--", 0.0), ("", 0.0)])
@@ -83,9 +83,35 @@ def test_parser_jobs_fenetre_glissante():
         {"finishedTime": maintenant - 3_600_000, "finalStatus": "FAILED", "elapsedTime": 5_000},  # trop ancien
     ]}}
     m = parser_jobs(reponse, fenetre_minutes=15, maintenant_ms=maintenant)
-    assert m == {"jobs_reussis": 2, "jobs_en_echec": 1, "duree_moyenne_s": 60.0, "duree_max_s": 80.0}
+    assert m == {"dernier_job_echoue": 0, "jobs_reussis": 2, "jobs_en_echec": 1,
+                 "duree_moyenne_s": 60.0, "duree_max_s": 80.0}
 
 
 def test_parser_jobs_aucun_job():
     m = parser_jobs({"apps": None}, maintenant_ms=0)
     assert m["jobs_reussis"] == 0 and m["duree_max_s"] == 0.0
+
+
+def test_dernier_job_echoue():
+    reponse = {"apps": {"app": [
+        {"finishedTime": 900, "finalStatus": "SUCCEEDED", "elapsedTime": 1000},
+        {"finishedTime": 950, "finalStatus": "KILLED", "elapsedTime": 1000},
+    ]}}
+    assert parser_jobs(reponse, maintenant_ms=1000)["dernier_job_echoue"] == 1
+
+
+def test_application_bloquee_en_attente():
+    reponse = {"apps": {"app": [{"state": "ACCEPTED", "startedTime": 100_000}]}}
+    assert parser_spark(reponse, maintenant_ms=500_000)["attente_max_s"] == 400.0
+
+
+def test_parser_donnees_hdfs():
+    m = parser_donnees_hdfs({"ContentSummary": {"length": 256 * 1024 * 1024, "fileCount": 7}}, budget_mo=1024)
+    assert m["volume_mo"] == 512.0 and m["occupation_pct"] == 50.0 and m["fichiers"] == 7
+    assert parser_donnees_hdfs({})["volume_mo"] == 0.0          # dossier /data pas encore créé
+
+
+def test_donnees_hdfs_ignore_blocs_reserves():
+    # Fichier en cours d'écriture : spaceConsumed compte un bloc réservé de 128 Mo x 2, length les vrais octets
+    reponse = {"ContentSummary": {"length": 10 * 1024 * 1024, "spaceConsumed": 276 * 1024 * 1024}}
+    assert parser_donnees_hdfs(reponse, budget_mo=600, replication=2)["volume_mo"] == 20.0
